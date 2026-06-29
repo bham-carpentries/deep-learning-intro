@@ -40,10 +40,6 @@ import sys
 import warnings
 from abc import ABC
 
-# DEFAULT_DIRECTIVE = r"([\w-]+)"
-DEFAULT_DIRECTIVE = r"(.+?)"
-DEFAULT_MARKER = r"(\s*(?::{3,}|`{3,}))"
-
 
 class FencedDiv(ABC):
     directive : str
@@ -197,55 +193,72 @@ class CodeBlockDiv(FencedDiv):
         return new_content
 
 
-def div_start(line: str, marker: str = DEFAULT_MARKER, directive: str = DEFAULT_DIRECTIVE) -> bool:
-    """Check if the line is the start of a fenced div element.
-    
-    The fenced div can start with at least 3 colons or at least 3 backticks.
-    """
-    return re.match(rf"^{marker}\s*{directive}\s*$", line)
+class FenceMatch:
+    """The fence of a fenced div element."""
+    directive_pattern: str = r"(.+)"  # match any characters except trailing whitespace (greedy)
+    marker_pattern: str = r"(\s*(?::{3,}|`{3,}))"  # match at least 3 colons or at least 3 backticks, with optional leading whitespace 
 
+    def __init__(self, line: str):
+        self._line: str = line
+        self._end: re.Match | None = re.match(rf"^{self.marker_pattern}\s*$", self._line)
 
-def div_end(line: str, marker: str = DEFAULT_MARKER) -> bool:
-    """Check if the line is the end of a fenced div element."""
-    return re.match(rf"^{marker}\s*$", line)
+        # Line cannot be both a start and end fence so only check for start if end is None
+        start = None
+        if self._end is None:
+            start: re.Match | None = re.match(rf"^{self.marker_pattern}\s*{self.directive_pattern}\s*$", self._line)
+        self._start: re.Match | None = start
 
+    @property
+    def line(self) -> str:
+        return self._line
 
-def fenced_div(content: list[str], marker: str, directive: str) -> FencedDiv:
-    """Return the appropriate FencedDiv subclass for the given content."""
-    if directive == QuestionsDiv.directive:
-        return QuestionsDiv(content, marker)
-    elif directive == ObjectivesDiv.directive:
-        return ObjectivesDiv(content, marker)
-    elif directive == KeyPointsDiv.directive:
-        return KeyPointsDiv(content, marker)
-    elif directive == InstructorDiv.directive:
-        return InstructorDiv(content, marker)
-    elif directive == CalloutDiv.directive:
-        return CalloutDiv(content, marker)
-    elif directive == CautionDiv.directive:
-        return CautionDiv(content, marker)
-    elif directive == PrereqDiv.directive:
-        return PrereqDiv(content, marker)
-    elif directive == ChecklistDiv.directive:
-        return ChecklistDiv(content, marker)
-    elif directive == ChallengeDiv.directive:
-        return ChallengeDiv(content, marker)
-    elif directive == HintDiv.directive:
-        return HintDiv(content, marker)
-    elif directive == SolutionDiv.directive:
-        return SolutionDiv(content, marker)
-    elif directive == DiscussionDiv.directive:
-        return DiscussionDiv(content, marker)
-    elif directive == TestimonialDiv.directive:
-        return TestimonialDiv(content, marker)
-    elif directive == TabDiv.directive:
-        return TabDiv(content, marker)
-    elif directive == GroupTabDiv.directive:
-        return GroupTabDiv(content, marker)
-    elif marker.strip().startswith("```"):
-        return CodeBlockDiv(content, marker, directive)
-    else:
-        raise ValueError(f"Unknown fenced div with marker '{marker}' and directive '{directive}'.")
+    def is_start(self) -> bool:
+        return self._start is not None
+
+    def is_end(self) -> bool:
+        return self._end is not None
+
+    def fenced_div(self, content: list[str]) -> FencedDiv:
+        if not self.is_start():
+            raise ValueError(f"Line '{self.line}' is not the start of a fenced div.")
+
+        marker = self._start.group(1)
+        directive = self._start.group(2)
+
+        if directive == QuestionsDiv.directive:
+            return QuestionsDiv(content, marker)
+        elif directive == ObjectivesDiv.directive:
+            return ObjectivesDiv(content, marker)
+        elif directive == KeyPointsDiv.directive:
+            return KeyPointsDiv(content, marker)
+        elif directive == InstructorDiv.directive:
+            return InstructorDiv(content, marker)
+        elif directive == CalloutDiv.directive:
+            return CalloutDiv(content, marker)
+        elif directive == CautionDiv.directive:
+            return CautionDiv(content, marker)
+        elif directive == PrereqDiv.directive:
+            return PrereqDiv(content, marker)
+        elif directive == ChecklistDiv.directive:
+            return ChecklistDiv(content, marker)
+        elif directive == ChallengeDiv.directive:
+            return ChallengeDiv(content, marker)
+        elif directive == HintDiv.directive:
+            return HintDiv(content, marker)
+        elif directive == SolutionDiv.directive:
+            return SolutionDiv(content, marker)
+        elif directive == DiscussionDiv.directive:
+            return DiscussionDiv(content, marker)
+        elif directive == TestimonialDiv.directive:
+            return TestimonialDiv(content, marker)
+        elif directive == TabDiv.directive:
+            return TabDiv(content, marker)
+        elif directive == GroupTabDiv.directive:
+            return GroupTabDiv(content, marker)
+        elif marker.strip().startswith("```"):
+            return CodeBlockDiv(content, marker, directive)
+        else:
+            raise ValueError(f"Unknown fenced div directive: '{self._line}'.")
 
 
 def convert_fenced_divs(lines: list[str], instructor: bool = False, language: str = "python") -> list[str]:
@@ -263,14 +276,12 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
         """
         result = []
         while i < len(lines):
-            line = lines[i]
-            start_match = div_start(line)
-            if div_end(line) is not None:
+            fence_match = FenceMatch(lines[i])
+
+            if fence_match.is_end():
                 # Closing fence of the enclosing div - hand control back to caller
                 return result, i
-            elif start_match is not None:
-                header = line
-                start_index = i  # line index where fenced div starts
+            elif fence_match.is_start():
                 i += 1
 
                 # Recursively convert the body (inner divs are converted first)
@@ -281,16 +292,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                 i += 1
 
                 # Assemble and convert this div with its already-converted body
-                div_content = [header] + inner + [close]
-                marker = start_match.group(1)
-                directive = start_match.group(2)
-
-                try:
-                    div = fenced_div(div_content, marker, directive)
-                except ValueError:
-                    warnings.warn(f"Unknown fenced div at line {start_index + 1}: '{header}' - leaving unchanged.")
-                    result += div_content
-                    continue
+                div_content = [fence_match.line] + inner + [close]
+                div = fence_match.fenced_div(div_content)
 
                 if not instructor and isinstance(div, InstructorDiv):
                     # Skip instructor notes if the flag is not set
@@ -306,7 +309,7 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
                 result += div.to_myst()
             else:
-                result.append(line)
+                result.append(fence_match.line)
                 i += 1
         return result, i
 
