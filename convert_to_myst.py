@@ -139,7 +139,7 @@ class TabDiv(FencedDiv):
         """Return the MyST tab-item directive with the given heading."""
         return f"{{tab-item}} {heading}"
 
-    def item_to_myst(self, lines: list[str], i: int) -> tuple[list[str], int]:
+    def item_to_myst(self, i: int) -> tuple[list[str], int]:
         """Convert a level-3 heading block to a MyST tab-item block.
 
         Starting at index i (a '### heading' line), collects lines until the
@@ -147,27 +147,29 @@ class TabDiv(FencedDiv):
         Returns (converted_lines, next_i) where next_i is the index of the
         next '### ' heading or the closing fence.
         """
-        heading = lines[i].split(maxsplit=1)[1]
-        result = [f":::{self.tab_item_directive(heading)}"]
+        heading = self.content[i].split(maxsplit=1)[1]
+        result = [f"{self.marker}{self.tab_item_directive(heading)}"]
         i += 1
-        while i < len(lines) and not lines[i].startswith("### "):
-            result.append(lines[i])
+        while i < (len(self.content) - 1) and not self.content[i].startswith("### "):
+            result.append(self.content[i])
             i += 1
-        result.append(":::")
+        result.append(self.marker)
         return result, i
 
     def to_myst(self) -> list[str]:
         """Convert content to MyST syntax."""
-        lines = super().to_myst()
-        result = [lines[0]]  # converted header e.g. ":::{tab-set}"
+        result = []
+        marker = f"{self.marker}:"  # add colon after marker to allow nested fenced div
+        result.append(f"{marker}{self.myst_directive}")
         i = 1
-        while i < len(lines):
-            if lines[i].startswith("### "):
-                tab_lines, i = self.item_to_myst(lines[i:-1], i)
-                result += tab_lines
+        while i < len(self.content) - 1:
+            if self.content[i].startswith("### "):
+                tab_result, i = self.item_to_myst(i)
+                result += tab_result
             else:
-                result.append(lines[i])
+                result.append(self.content[i])
                 i += 1
+        result.append(f"{marker}")
         return result
 
 
