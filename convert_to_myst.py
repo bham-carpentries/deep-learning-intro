@@ -32,6 +32,13 @@ then all level-3 headings are converted to {tab-item} Heading
 
 group-tab --> {tab-set}
 then all level-3 headings are converted to {tab-item sync=heading} Heading
+
+Code blocks are assumed to be any block starting with at least 3 backticks. If the block
+is a top-level code block (not nested inside a fenced div) and the language matches the
+chosen language, it is converted to a MyST code-cell. All other code blocks are
+converted to MyST code blocks.
+
+Any top-level code block with the directive "output" are skipped entirely.
 """
 import argparse
 import jupytext
@@ -291,8 +298,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                     # Skip instructor notes if the flag is not set
                     continue
 
-                if isinstance(div, CodeBlockDiv):
-                    if depth == 0 and div.directive == language:
+                if isinstance(div, CodeBlockDiv) and depth == 0:
+                    if div.directive == language:
                         # convert any top-level code block with the specified language to a code-cell
                         div.myst_directive = "{code-cell}"
 
