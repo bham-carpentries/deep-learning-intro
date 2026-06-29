@@ -44,22 +44,15 @@ class FencedDiv(ABC):
     directive : str
     myst_directive : str
 
-    def __init__(self, content: list[str], marker: str):
-        # m = div_start(content[0], marker=self.carp_marker, directive=self.directive)
-        # if m is None:
-        #     raise ValueError(f"Fenced div content does not match the expected pattern.")
-        # m.group(0)
-        # assert is_div_start(content[0], marker=self.carp_marker, directive=self.directive), f"Fenced div content must start with at least 3 colons followed by '{self.directive}'."
-        # assert is_div_end(content[-1], marker=self.carp_marker), "Fenced div content must end with at least 3 colons and nothing else."
-        self.content: list[str] = content
+    def __init__(self, lines: list[str], marker: str):
+        self.lines: list[str] = lines
         self.marker: str = marker
 
     def to_myst(self) -> list[str]:
-        """Convert content to MyST syntax."""
-        # new_content = self.content.copy()
-        new_content = [line for line in self.content]
-        new_content[0] = f"{self.marker}{self.myst_directive}"
-        return new_content
+        """Convert lines to MyST syntax."""
+        new_lines = [line for line in self.lines]
+        new_lines[0] = f"{self.marker}{self.myst_directive}"
+        return new_lines
 
 
 class QuestionsDiv(FencedDiv):
@@ -143,27 +136,27 @@ class TabDiv(FencedDiv):
         Returns (converted_lines, next_i) where next_i is the index of the
         next '### ' heading or the closing fence.
         """
-        heading = self.content[i].split(maxsplit=1)[1]
+        heading = self.lines[i].split(maxsplit=1)[1]
         result = [f"{self.marker}{self.tab_item_directive(heading)}"]
         i += 1
-        while i < (len(self.content) - 1) and not self.content[i].startswith("### "):
-            result.append(self.content[i])
+        while i < (len(self.lines) - 1) and not self.lines[i].startswith("### "):
+            result.append(self.lines[i])
             i += 1
         result.append(self.marker)
         return result, i
 
     def to_myst(self) -> list[str]:
-        """Convert content to MyST syntax."""
+        """Convert lines to MyST syntax."""
         result = []
         marker = f"{self.marker}:"  # add colon after marker to allow nested fenced div
         result.append(f"{marker}{self.myst_directive}")
         i = 1
-        while i < len(self.content) - 1:
-            if self.content[i].startswith("### "):
+        while i < len(self.lines) - 1:
+            if self.lines[i].startswith("### "):
                 tab_result, i = self.item_to_myst(i)
                 result += tab_result
             else:
-                result.append(self.content[i])
+                result.append(self.lines[i])
                 i += 1
         result.append(f"{marker}")
         return result
@@ -182,14 +175,14 @@ class GroupTabDiv(TabDiv):
 class CodeBlockDiv(FencedDiv):
     myst_directive = "{code}"
 
-    def __init__(self, content: list[str], marker: str, directive: str):
+    def __init__(self, lines: list[str], marker: str, directive: str):
         self.directive = directive
-        super().__init__(content, marker)
+        super().__init__(lines, marker)
 
     def to_myst(self) -> list[str]:
-        new_content = self.content.copy()
-        new_content[0] = f"{self.marker}{self.myst_directive} {self.directive}"
-        return new_content
+        new_lines = self.lines.copy()
+        new_lines[0] = f"{self.marker}{self.myst_directive} {self.directive}"
+        return new_lines
 
 
 class FenceMatch:
@@ -217,7 +210,7 @@ class FenceMatch:
     def is_end(self) -> bool:
         return self._end is not None
 
-    def fenced_div(self, content: list[str]) -> FencedDiv:
+    def fenced_div(self, lines: list[str]) -> FencedDiv:
         if not self.is_start():
             raise ValueError(f"Line '{self.line}' is not the start of a fenced div.")
 
@@ -225,37 +218,37 @@ class FenceMatch:
         directive = self._start.group(2)
 
         if directive == QuestionsDiv.directive:
-            return QuestionsDiv(content, marker)
+            return QuestionsDiv(lines, marker)
         elif directive == ObjectivesDiv.directive:
-            return ObjectivesDiv(content, marker)
+            return ObjectivesDiv(lines, marker)
         elif directive == KeyPointsDiv.directive:
-            return KeyPointsDiv(content, marker)
+            return KeyPointsDiv(lines, marker)
         elif directive == InstructorDiv.directive:
-            return InstructorDiv(content, marker)
+            return InstructorDiv(lines, marker)
         elif directive == CalloutDiv.directive:
-            return CalloutDiv(content, marker)
+            return CalloutDiv(lines, marker)
         elif directive == CautionDiv.directive:
-            return CautionDiv(content, marker)
+            return CautionDiv(lines, marker)
         elif directive == PrereqDiv.directive:
-            return PrereqDiv(content, marker)
+            return PrereqDiv(lines, marker)
         elif directive == ChecklistDiv.directive:
-            return ChecklistDiv(content, marker)
+            return ChecklistDiv(lines, marker)
         elif directive == ChallengeDiv.directive:
-            return ChallengeDiv(content, marker)
+            return ChallengeDiv(lines, marker)
         elif directive == HintDiv.directive:
-            return HintDiv(content, marker)
+            return HintDiv(lines, marker)
         elif directive == SolutionDiv.directive:
-            return SolutionDiv(content, marker)
+            return SolutionDiv(lines, marker)
         elif directive == DiscussionDiv.directive:
-            return DiscussionDiv(content, marker)
+            return DiscussionDiv(lines, marker)
         elif directive == TestimonialDiv.directive:
-            return TestimonialDiv(content, marker)
+            return TestimonialDiv(lines, marker)
         elif directive == TabDiv.directive:
-            return TabDiv(content, marker)
+            return TabDiv(lines, marker)
         elif directive == GroupTabDiv.directive:
-            return GroupTabDiv(content, marker)
+            return GroupTabDiv(lines, marker)
         elif marker.strip().startswith("```"):
-            return CodeBlockDiv(content, marker, directive)
+            return CodeBlockDiv(lines, marker, directive)
         else:
             raise ValueError(f"Unknown fenced div directive: '{self._line}'.")
 
@@ -291,8 +284,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                 i += 1
 
                 # Assemble and convert this div with its already-converted body
-                div_content = [fence_match.line] + inner + [close]
-                div = fence_match.fenced_div(div_content)
+                div_lines = [fence_match.line] + inner + [close]
+                div = fence_match.fenced_div(div_lines)
 
                 if not instructor and isinstance(div, InstructorDiv):
                     # Skip instructor notes if the flag is not set
@@ -350,15 +343,15 @@ def main():
     args = parser.parse_args()
 
     with open(args.input, "r") as file:
-        content = file.read().splitlines()
+        lines = file.read().splitlines()
 
-    new_content = convert_fenced_divs(
-        content,
+    new_lines = convert_fenced_divs(
+        lines,
         instructor=args.instructor,
         language=args.language
     )
 
-    s = "\n".join(new_content) + "\n"
+    s = "\n".join(new_lines) + "\n"
 
     if args.format.lower() == "ipynb":
         # Convert string to notebook and back to string
