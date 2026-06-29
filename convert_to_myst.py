@@ -354,6 +354,11 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
         Stops and returns when a closing fence is encountered (so the caller
         can collect it as the closing line of its own div), or at end of input.
+
+        Keeps track of the depth of nested divs.
+
+        Raises:
+            ValueError: If an unexpected end fence is encountered at depth 0.
         """
         result = []
         while i < len(lines):
@@ -361,6 +366,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
             if fence_match.is_end():
                 # Closing fence of the enclosing div - hand control back to caller
+                if depth == 0:
+                    raise ValueError(f"Unexpected end fence '{fence_match.line}' at index {i}.")
                 return result, i
             elif fence_match.is_start():
                 i += 1
@@ -439,7 +446,7 @@ def main():
         lines,
         instructor=args.instructor,
         language=args.language
-    )
+    )        
 
     s = "\n".join(result) + "\n"
 
