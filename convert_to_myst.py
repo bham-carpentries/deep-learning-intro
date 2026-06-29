@@ -66,9 +66,9 @@ class FencedDiv(ABC):
         Returns:
             list[str]: The lines converted to MyST syntax.
         """
-        new_lines = [line for line in self.lines]
-        new_lines[0] = f"{self.marker}{self.myst_directive}"
-        return new_lines
+        result = [line for line in self.lines]
+        result[0] = f"{self.marker}{self.myst_directive}"
+        return result
 
 
 class QuestionsDiv(FencedDiv):
@@ -237,9 +237,9 @@ class CodeBlockDiv(FencedDiv):
 
     def to_myst(self) -> list[str]:
         """Convert lines to MyST syntax, adding the language to the code directive."""
-        new_lines = self.lines.copy()
-        new_lines[0] = f"{self.marker}{self.myst_directive} {self.directive}"
-        return new_lines
+        result = self.lines.copy()
+        result[0] = f"{self.marker}{self.myst_directive} {self.directive}"
+        return result
 
 
 class FenceMatch:
@@ -435,13 +435,13 @@ def main():
     with open(args.input, "r") as file:
         lines = file.read().splitlines()
 
-    new_lines = convert_fenced_divs(
+    result = convert_fenced_divs(
         lines,
         instructor=args.instructor,
         language=args.language
     )
 
-    s = "\n".join(new_lines) + "\n"
+    s = "\n".join(result) + "\n"
 
     if args.format.lower() == "ipynb":
         # Convert string to notebook and back to string
