@@ -335,6 +335,12 @@ def main():
         action="store_true",
         help="Include instructor notes in the output.",
     )
+    parser.add_argument(
+        "--format", "-f",
+        type=str,
+        choices=["md", "ipynb"],
+        default="md",
+    )
     args = parser.parse_args()
 
     with open(args.input, "r") as file:
@@ -344,17 +350,20 @@ def main():
         content,
         instructor=args.instructor
     )
+
     s = "\n".join(new_content) + "\n"
-    nb = jupytext.reads(s, fmt="md:myst")
 
-    file = args.output
-    if file is None:
-        file = sys.stdout
-    jupytext.write(nb, file, fmt="ipynb")
+    if args.format.lower() == "ipynb":
+        # Convert string to notebook and back to string
+        nb = jupytext.reads(s, fmt="md:myst")
+        s = jupytext.writes(nb, fmt="ipynb")
 
-    # TODO: code inside of other div blocks should not be converted to {code-cell}    
-    # should instead be just {code} blocks. Should probably have different
-    # logic for a code block rather than in fenced_div function.
+    if args.output is None:
+        sys.stdout.write(s)
+    else:
+        with open(args.output, "w") as file:
+            file.write(s)
+
 
 if __name__ == "__main__":
     main()
