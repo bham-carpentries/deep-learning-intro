@@ -37,7 +37,6 @@ import argparse
 import jupytext
 import re
 import sys
-import warnings
 from abc import ABC
 
 
