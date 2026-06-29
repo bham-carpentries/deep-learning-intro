@@ -5,22 +5,15 @@ roles and icons:
 questions --> {important icon=false} 💭 Questions
 objectives --> {important icon=false} 🔎 Objectives
 keypoints --> {important icon=false} 🔑 Key Points
-
 instructor --> {note .dropdown icon=false} ✍️ Instructor Note
-
 callout --> {attention icon=false} 🔔 Callout
-
 caution --> {danger icon=false} ⚠️ Caution
-
 prereq --> {note icon=false} ✅ Prerequisites
 checklist --> {note icon=false} 📝 Checklist
-
 challenge --> {tip icon=false} ⚡️ Challenge
 hint --> {hint .dropdown icon=false} 💡 Hint
 solution --> {hint .dropdown icon=false} Solution
-
 discussion --> {tip icon=false} 💬 Discussion
-
 testimonial --> {note icon=false} ❤️ Testimonial
 
 The following fenced div elements are converted to MyST syntax as sets of tabbed
@@ -48,15 +41,31 @@ from abc import ABC
 
 
 class FencedDiv(ABC):
+    """Base class for fenced div elements.
+    
+    Attributes:
+        directive (str): The directive of the fenced div element.
+        myst_directive (str): The MyST directive to convert to.
+    """
     directive : str
     myst_directive : str
 
     def __init__(self, lines: list[str], marker: str):
+        """Initialize a FencedDiv with the given lines and marker.
+        
+        Args:
+            lines (list[str]): The lines comprising the fenced div element.
+            marker (str): The marker used to fence the div element (e.g. ':::').
+        """
         self.lines: list[str] = lines
         self.marker: str = marker
 
     def to_myst(self) -> list[str]:
-        """Convert lines to MyST syntax."""
+        """Convert lines to MyST syntax.
+
+        Returns:
+            list[str]: The lines converted to MyST syntax.
+        """
         new_lines = [line for line in self.lines]
         new_lines[0] = f"{self.marker}{self.myst_directive}"
         return new_lines
@@ -128,6 +137,16 @@ class TestimonialDiv(FencedDiv):
 
 
 class TabDiv(FencedDiv):
+    """A fenced div element that contains a set of tabbed elements.
+    
+    The Carpentries defines each tab in a tab block with a level-3 heading. These
+    will need converting to MyST tab-item div elements in the following way:
+    tab --> {tab-set}
+    then all level-3 headings are converted to '{tab-item} Heading'
+
+    The marker is used to fence the tab items and is increased by one colon for the
+    outer tab set.
+    """
     directive = "tab"
     myst_directive = "{tab-set}"
 
@@ -142,6 +161,13 @@ class TabDiv(FencedDiv):
         next heading or closing fence, then wraps them in a tab-item div.
         Returns (converted_lines, next_i) where next_i is the index of the
         next '### ' heading or the closing fence.
+
+        Args:
+            i (int): The index of the current line (a '### heading' line).
+
+        Returns:
+            tuple[list[str], int]: A tuple containing the converted lines and the index
+                of the next '### ' heading or penultimate line (whichever comes first).
         """
         heading = self.lines[i].split(maxsplit=1)[1]
         result = [f"{self.marker}{self.tab_item_directive(heading)}"]
@@ -153,7 +179,12 @@ class TabDiv(FencedDiv):
         return result, i
 
     def to_myst(self) -> list[str]:
-        """Convert lines to MyST syntax."""
+        """Convert lines to MyST syntax, handling nested tab items.
+        
+        Returns:
+            list[str]: The lines converted to MyST syntax, with nested tab items
+                converted to MyST tab-item divs.
+        """
         result = []
         marker = f"{self.marker}:"  # add colon after marker to allow nested fenced div
         result.append(f"{marker}{self.myst_directive}")
@@ -170,34 +201,63 @@ class TabDiv(FencedDiv):
 
 
 class GroupTabDiv(TabDiv):
+    """A fenced div element that contains a set of tabbed elements with synchronized headings."""
     directive = "group-tab"
 
     def tab_item_directive(self, heading: str) -> str:
-        """Return the MyST tab-item directive with the given heading."""
+        """Return the MyST tab-item directive with the given heading.
+
+        The sync attribute is set to the heading converted to lowercase and with spaces
+        replaced by hyphens.
+        """
         # convert heading to lowercase and replace spaces with hyphens
         sync = heading.lower().replace(" ", "-")
         return f"{{tab-item sync={sync}}} {heading}"
 
 
 class CodeBlockDiv(FencedDiv):
+    """A fenced div element that contains a code block.
+
+    The MyST directive is '{code} language' where language is the language of the code
+    block (e.g. 'python'). The language is inferred from the `directive` argument passed
+    to the constructor.
+    """
     myst_directive = "{code}"
 
     def __init__(self, lines: list[str], marker: str, directive: str):
+        """Initialize a CodeBlockDiv with the given lines, marker, and directive.
+        
+        Args:
+            lines (list[str]): The lines comprising the fenced div element.
+            marker (str): The marker used to fence the div element (e.g. '```').
+            directive (str): The language of the code block (e.g. 'python').
+        """
         self.directive = directive
         super().__init__(lines, marker)
 
     def to_myst(self) -> list[str]:
+        """Convert lines to MyST syntax, adding the language to the code directive."""
         new_lines = self.lines.copy()
         new_lines[0] = f"{self.marker}{self.myst_directive} {self.directive}"
         return new_lines
 
 
 class FenceMatch:
-    """The fence of a fenced div element."""
+    """Match the fence of a fenced div element.
+
+    Attributes:
+        directive_pattern (str): The regex pattern to match the directive of the fenced div.
+        marker_pattern (str): The regex pattern to match the marker of the fenced div.
+    """
     directive_pattern: str = r"(.+)"  # match any characters except trailing whitespace (greedy)
     marker_pattern: str = r"(\s*(?::{3,}|`{3,}))"  # match at least 3 colons or at least 3 backticks, with optional leading whitespace 
 
     def __init__(self, line: str):
+        """Initialize a FenceMatch with the given line.
+
+        Args:
+            line (str): The line to match against the fence patterns.
+        """
         self._line: str = line
         self._end: re.Match | None = re.match(rf"^{self.marker_pattern}\s*$", self._line)
 
@@ -209,15 +269,29 @@ class FenceMatch:
 
     @property
     def line(self) -> str:
+        """The line being matched."""
         return self._line
 
     def is_start(self) -> bool:
+        """Return True if the line is the start of a fenced div, False otherwise."""
         return self._start is not None
 
     def is_end(self) -> bool:
+        """Return True if the line is the end of a fenced div, False otherwise."""
         return self._end is not None
 
     def fenced_div(self, lines: list[str]) -> FencedDiv:
+        """Return the appropriate FencedDiv subclass for the given lines.
+
+        Args:
+            lines (list[str]): The lines comprising the fenced div element.
+
+        Returns:
+            FencedDiv: An instance of the appropriate FencedDiv subclass for the given lines.
+
+        Raises:
+            ValueError: If the line is not the start of a fenced div or if the directive is unknown.
+        """
         if not self.is_start():
             raise ValueError(f"Line '{self.line}' is not the start of a fenced div.")
 
@@ -265,6 +339,14 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
     Handles nested divs (e.g. a solution block inside a challenge block) by
     converting the innermost div first, then working outwards.
+
+    Args:
+        lines (list[str]): The lines of the Markdown file to convert.
+        instructor (bool): Whether to include instructor notes in the output.
+        language (str): The language of top-level code blocks to convert to executable code-cells
+
+    Returns:
+        list[str]: The lines converted to MyST syntax.
     """
 
     def convert_from(i: int, depth: int = 0) -> tuple[list[str], int]:
@@ -317,6 +399,7 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
 
 def main():
+    """Main function to parse command-line arguments and convert a Markdown file to MyST syntax."""
     parser = argparse.ArgumentParser(
         description="Convert fenced div elements in a Markdown file to MyST syntax."
     )
