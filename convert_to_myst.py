@@ -395,7 +395,9 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                     div = fence_match.fenced_div(div_lines)
                 except FenceDirectiveError as e:
                     # Re-raise as DivConversionError with the line number of the start fence
-                    raise DivConversionError("Failed to create fenced div from match.", i) from e
+                    raise DivConversionError(f"Failed to create fenced div from directive '{line}'.", i) from e
+
+                i = j + 1  # Move past the closing fence for the next iteration
 
                 if not instructor and isinstance(div, InstructorDiv):
                     # Skip instructor notes if the flag is not set
@@ -410,7 +412,6 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                         continue  # skip output blocks entirely
 
                 result += div.to_myst()
-                i = j + 1
             else:
                 result.append(fence_match.line)
                 i += 1
