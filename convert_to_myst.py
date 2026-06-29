@@ -36,6 +36,7 @@ then all level-3 headings are converted to {tab-item sync=heading} Heading
 import argparse
 import jupytext
 import re
+import sys
 import warnings
 from abc import ABC
 
@@ -195,7 +196,7 @@ class CodeBlockDiv(FencedDiv):
         new_content[0] = f"{self.marker}{self.myst_directive} {self.directive}"
         return new_content
 
-    
+
 def div_start(line: str, marker: str = DEFAULT_MARKER, directive: str = DEFAULT_DIRECTIVE) -> bool:
     """Check if the line is the start of a fenced div element.
     
@@ -318,15 +319,14 @@ def main():
         description="Convert fenced div elements in a Markdown file to MyST syntax."
     )
     parser.add_argument(
-        "input_file",
-        type=argparse.FileType("r"),
+        "input",
+        type=str,
         help="Path to the input Markdown file.",
     )
     parser.add_argument(
-        "--output-file", "-o",
-        type=argparse.FileType("w"),
+        "--output", "-o",
+        type=str,
         help="Path to the output MyST file.",
-        default="-",
     )
     parser.add_argument(
         "--instructor", "-i",
@@ -334,15 +334,21 @@ def main():
         help="Include instructor notes in the output.",
     )
     args = parser.parse_args()
-    content = args.input_file.read().splitlines()
+
+    with open(args.input, "r") as file:
+        content = file.read().splitlines()
+
     new_content = convert_fenced_divs(
         content,
         instructor=args.instructor
     )
     s = "\n".join(new_content) + "\n"
-    # args.output_file.write(s)
     nb = jupytext.reads(s, fmt="md:myst")
-    jupytext.write(nb, args.output_file, fmt="ipynb")
+
+    file = args.output
+    if file is None:
+        file = sys.stdout
+    jupytext.write(nb, file, fmt="ipynb")
 
     # TODO: code inside of other div blocks should not be converted to {code-cell}    
     # should instead be just {code} blocks. Should probably have different
