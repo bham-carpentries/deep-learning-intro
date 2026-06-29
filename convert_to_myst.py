@@ -40,6 +40,31 @@ import sys
 from abc import ABC
 
 
+class FenceStartError(Exception):
+    """Exception raised when a fence match is not a fence start."""
+
+
+class FenceDirectiveError(Exception):
+    """Exception raised when a fence match directive is unknown."""
+
+
+class DivConversionError(Exception):
+    """Exception raised when a div conversion fails.
+
+    Attributes:
+        index (int): The index of the line where the error occurred.
+    """
+    def __init__(self, msg: str, index: int):
+        """Initialize a DivConversionError with the given message and index.
+
+        Args:
+            msg (str): The error message.
+            index (int): The index of the line where the error occurred.
+        """
+        self.index = index
+        super().__init__(msg)
+
+
 class FencedDiv(ABC):
     """Base class for fenced div elements.
     
@@ -142,7 +167,8 @@ class TabDiv(FencedDiv):
     The Carpentries defines each tab in a tab block with a level-3 heading. These
     will need converting to MyST tab-item div elements in the following way:
     tab --> {tab-set}
-    then all level-3 headings are converted to '{tab-item} Heading'
+    then all level-3 headings are converted to '{tab-item} Heading' where Heading is the
+    text of the level-3 heading.
 
     The marker is used to fence the tab items and is increased by one colon for the
     outer tab set.
@@ -290,10 +316,11 @@ class FenceMatch:
             FencedDiv: An instance of the appropriate FencedDiv subclass for the given lines.
 
         Raises:
-            ValueError: If the line is not the start of a fenced div or if the directive is unknown.
+            FenceStartError: If the line is not the start of a fenced div
+            FenceDirectiveError: If the directive is unknown.
         """
         if not self.is_start():
-            raise ValueError(f"Line '{self.line}' is not the start of a fenced div.")
+            raise FenceStartError(f"Line is not the start of a fenced div: '{self._line}'.")
 
         marker = self._start.group(1)
         directive = self._start.group(2)
@@ -331,7 +358,7 @@ class FenceMatch:
         elif marker.strip().startswith("```"):
             return CodeBlockDiv(lines, marker, directive)
         else:
-            raise ValueError(f"Unknown fenced div directive: '{self._line}'.")
+            raise FenceDirectiveError(f"Unknown fenced div directive: '{self._line}'.")
 
 
 def convert_fenced_divs(lines: list[str], instructor: bool = False, language: str = "python") -> list[str]:
@@ -358,7 +385,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
         Keeps track of the depth of nested divs.
 
         Raises:
-            ValueError: If an unexpected end fence is encountered at depth 0.
+            DivConversionError: If a div conversion fails, with the index of the line
+                where the error occurred.
         """
         result = []
         while i < len(lines):
@@ -367,21 +395,24 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
             if fence_match.is_end():
                 # Closing fence of the enclosing div - hand control back to caller
                 if depth == 0:
-                    raise ValueError(f"Unexpected end fence '{fence_match.line}' at index {i}.")
+                    raise DivConversionError(f"Unexpected end fence '{fence_match.line}'.", i)
                 return result, i
             elif fence_match.is_start():
-                i += 1
+                j = i + 1
 
                 # Recursively convert the body (inner divs are converted first)
-                inner, i = convert_from(i, depth + 1)
+                inner, j = convert_from(j, depth + 1)
 
-                # i now points at the closing fence of this div
-                close = lines[i]
-                i += 1
+                # j now points at the closing fence of this div
+                close = lines[j]
 
                 # Assemble and convert this div with its already-converted body
                 div_lines = [fence_match.line] + inner + [close]
-                div = fence_match.fenced_div(div_lines)
+                try:
+                    div = fence_match.fenced_div(div_lines)
+                except FenceDirectiveError as e:
+                    # Re-raise as DivConversionError with the line number of the start fence
+                    raise DivConversionError("Failed to create fenced div from match.", i) from e
 
                 if not instructor and isinstance(div, InstructorDiv):
                     # Skip instructor notes if the flag is not set
@@ -396,6 +427,7 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                         continue  # skip output blocks entirely
 
                 result += div.to_myst()
+                i = j + 1
             else:
                 result.append(fence_match.line)
                 i += 1
@@ -442,11 +474,15 @@ def main():
     with open(args.input, "r") as file:
         lines = file.read().splitlines()
 
-    result = convert_fenced_divs(
-        lines,
-        instructor=args.instructor,
-        language=args.language
-    )        
+    try:
+        result = convert_fenced_divs(
+            lines,
+            instructor=args.instructor,
+            language=args.language
+        )
+    except DivConversionError as e:
+        print(f"Error converting line {e.index + 1} of {args.input}: {e}")
+        sys.exit(1)
 
     s = "\n".join(result) + "\n"
 
