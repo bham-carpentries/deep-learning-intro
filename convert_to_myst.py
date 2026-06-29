@@ -72,7 +72,6 @@ class FencedDiv(ABC):
         directive (str): The directive of the fenced div element.
         myst_directive (str): The MyST directive to convert to.
     """
-    directive : str
     myst_directive : str
 
     def __init__(self, lines: list[str], marker: str):
@@ -97,67 +96,54 @@ class FencedDiv(ABC):
 
 
 class QuestionsDiv(FencedDiv):
-    directive = "questions"
     myst_directive = "{important icon=false} 💭 Questions"
 
 
 class ObjectivesDiv(FencedDiv):
-    directive = "objectives"
     myst_directive = "{important icon=false} 🔎 Objectives"
 
 
 class KeyPointsDiv(FencedDiv):
-    directive = "keypoints"
     myst_directive = "{important icon=false} 🔑 Key Points"
 
 
 class InstructorDiv(FencedDiv):
-    directive = "instructor"
     myst_directive = "{note .dropdown icon=false} ✍️ Instructor Note"
 
 
 class CalloutDiv(FencedDiv):
-    directive = "callout"
     myst_directive = "{attention icon=false} 🔔 Callout"
 
 
 class CautionDiv(FencedDiv):
-    directive = "caution"
     myst_directive = "{danger icon=false} ⚠️ Caution"
 
 
 class PrereqDiv(FencedDiv):
-    directive = "prereq"
     myst_directive = "{note icon=false} ✅ Prerequisites"
 
 
 class ChecklistDiv(FencedDiv):
-    directive = "checklist"
     myst_directive = "{note icon=false} 📝 Checklist"
 
 
 class ChallengeDiv(FencedDiv):
-    directive = "challenge"
     myst_directive = "{tip icon=false} ⚡️ Challenge"
 
 
 class HintDiv(FencedDiv):
-    directive = "hint"
     myst_directive = "{hint .dropdown icon=false} 💡 Hint"
 
 
 class SolutionDiv(FencedDiv):
-    directive = "solution"
     myst_directive = "{hint .dropdown icon=false} Solution"
 
 
 class DiscussionDiv(FencedDiv):
-    directive = "discussion"
     myst_directive = "{tip icon=false} 💬 Discussion"
 
 
 class TestimonialDiv(FencedDiv):
-    directive = "testimonial"
     myst_directive = "{note icon=false} ❤️ Testimonial"
 
 
@@ -173,7 +159,6 @@ class TabDiv(FencedDiv):
     The marker is used to fence the tab items and is increased by one colon for the
     outer tab set.
     """
-    directive = "tab"
     myst_directive = "{tab-set}"
 
     def tab_item_directive(self, heading: str) -> str:
@@ -228,7 +213,6 @@ class TabDiv(FencedDiv):
 
 class GroupTabDiv(TabDiv):
     """A fenced div element that contains a set of tabbed elements with synchronized headings."""
-    directive = "group-tab"
 
     def tab_item_directive(self, heading: str) -> str:
         """Return the MyST tab-item directive with the given heading.
@@ -245,26 +229,25 @@ class CodeBlockDiv(FencedDiv):
     """A fenced div element that contains a code block.
 
     The MyST directive is '{code} language' where language is the language of the code
-    block (e.g. 'python'). The language is inferred from the `directive` argument passed
-    to the constructor.
+    block (e.g. 'python').
     """
     myst_directive = "{code}"
 
-    def __init__(self, lines: list[str], marker: str, directive: str):
-        """Initialize a CodeBlockDiv with the given lines, marker, and directive.
+    def __init__(self, lines: list[str], marker: str, language: str):
+        """Initialize a CodeBlockDiv with the given lines, marker, and language.
         
         Args:
             lines (list[str]): The lines comprising the fenced div element.
             marker (str): The marker used to fence the div element (e.g. '```').
-            directive (str): The language of the code block (e.g. 'python').
+            language (str): The language of the code block (e.g. 'python').
         """
-        self.directive = directive
+        self.language = language
         super().__init__(lines, marker)
 
     def to_myst(self) -> list[str]:
         """Convert lines to MyST syntax, adding the language to the code directive."""
         result = self.lines.copy()
-        result[0] = f"{self.marker}{self.myst_directive} {self.directive}"
+        result[0] = f"{self.marker}{self.myst_directive} {self.language}"
         return result
 
 
@@ -419,11 +402,11 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                     continue
 
                 if isinstance(div, CodeBlockDiv) and depth == 0:
-                    if div.directive == language:
+                    if div.language == language:
                         # convert any top-level code block with the specified language to a code-cell
                         div.myst_directive = "{code-cell}"
 
-                    if div.directive == "output":
+                    if div.language == "output":
                         continue  # skip output blocks entirely
 
                 result += div.to_myst()
