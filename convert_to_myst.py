@@ -341,6 +341,12 @@ def main():
         choices=["md", "ipynb"],
         default="md",
     )
+    parser.add_argument(
+        "--language", "-l",
+        type=str,
+        default="python",
+        help="Language of top-level code blocks to convert to executable code-cells.",
+    )
     args = parser.parse_args()
 
     with open(args.input, "r") as file:
@@ -348,7 +354,8 @@ def main():
 
     new_content = convert_fenced_divs(
         content,
-        instructor=args.instructor
+        instructor=args.instructor,
+        language=args.language
     )
 
     s = "\n".join(new_content) + "\n"
