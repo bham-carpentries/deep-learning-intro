@@ -335,22 +335,22 @@ def match_fence(line: str) -> Fence | None:
         return FenceStart(start_match.group(1), start_match.group(2))
 
 
-def convert_fenced_divs(lines: list[str], instructor: bool = False, language: str = "python") -> list[str]:
-    """Recursively convert all fenced div elements in lines to MyST syntax.
+class DivConverter:
+    def __init__(self, lines: list[str], instructor: bool = False, language: str = "python"):
+        self.lines = lines
+        self.instructor = instructor
+        self.language = language
 
-    Handles nested divs (e.g. a solution block inside a challenge block) by
-    converting the innermost div first, then working outwards.
+    def convert(self) -> list[str]:
+        """Convert all fenced div elements in lines to MyST syntax.
 
-    Args:
-        lines (list[str]): The lines of the Markdown file to convert.
-        instructor (bool): Whether to include instructor notes in the output.
-        language (str): The language of top-level code blocks to convert to executable code-cells
+        Returns:
+            list[str]: The lines converted to MyST syntax.
+        """
+        result, _ = self.convert_from(0)
+        return result
 
-    Returns:
-        list[str]: The lines converted to MyST syntax.
-    """
-
-    def convert_from(i: int, depth: int = 0) -> tuple[list[str], int]:
+    def convert_from(self, i: int, depth: int = 0) -> tuple[list[str], int]:
         """Process lines from index i, returning (result, next_i).
 
         Stops and returns when a closing fence is encountered (so the caller
@@ -363,8 +363,8 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                 where the error occurred.
         """
         result = []
-        while i < len(lines):
-            line = lines[i]
+        while i < len(self.lines):
+            line = self.lines[i]
             fence = match_fence(line)
             if fence is None:
                 result.append(line)
@@ -378,10 +378,10 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
                 j = i + 1
 
                 # Recursively convert the body (inner divs are converted first)
-                inner, j = convert_from(j, depth + 1)
+                inner, j = self.convert_from(j, depth + 1)
 
                 # j now points at the closing fence of this div
-                close = lines[j]
+                close = self.lines[j]
 
                 # Assemble and convert this div with its already-converted body
                 div_lines = [line] + inner + [close]
@@ -393,12 +393,12 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
 
                 i = j + 1  # Move past the closing fence for the next iteration
 
-                if not instructor and isinstance(div, InstructorDiv):
+                if not self.instructor and isinstance(div, InstructorDiv):
                     # Skip instructor notes if the flag is not set
                     continue
 
                 if isinstance(div, CodeBlockDiv) and depth == 0:
-                    if div.language == language:
+                    if div.language == self.language:
                         # convert any top-level code block with the specified language to a code-cell
                         div.myst_directive = "{code-cell}"
 
@@ -409,9 +409,6 @@ def convert_fenced_divs(lines: list[str], instructor: bool = False, language: st
             else:
                 raise TypeError(f"Unexpected fence type: {type(fence)}")
         return result, i
-
-    result, _ = convert_from(0)
-    return result
 
 
 def main():
@@ -451,12 +448,9 @@ def main():
     with open(args.input, "r") as file:
         lines = file.read().splitlines()
 
+    converter = DivConverter(lines, instructor=args.instructor, language=args.language)
     try:
-        result = convert_fenced_divs(
-            lines,
-            instructor=args.instructor,
-            language=args.language
-        )
+        result = converter.convert()
     except DivConversionError as e:
         print(f"Error converting line {e.index + 1} of {args.input}: {e}")
         sys.exit(1)
