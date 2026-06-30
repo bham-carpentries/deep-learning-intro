@@ -44,6 +44,10 @@ class FenceStartError(Exception):
     """Exception raised when a fence match is not a fence start."""
 
 
+class FenceMatchError(Exception):
+    """Exception raised when a fence match is not correct."""
+
+
 class FenceDirectiveError(Exception):
     """Exception raised when a fence match directive is unknown."""
 
@@ -65,23 +69,47 @@ class DivConversionError(Exception):
         super().__init__(msg)
 
 
+def match_fence(
+    line: str,
+    marker_pattern: str = r"(\s*(?::{3,}|`{3,}))",
+    directive_pattern: str | None = None
+) -> re.Match | None:
+    if directive_pattern is None:
+        return re.match(rf"^{marker_pattern}\s*$", line)
+    return re.match(rf"^{marker_pattern}\s*{directive_pattern}\s*$", line)
+
+# start_match = match_fence(self.lines[0], directive_pattern=self.directive)
+# if start_match is None:
+#     raise FenceMatchError(f"Line '{self.lines[0]}' is not a valid start fence for directive '{self.directive}'.")
+
+# end_match = match_fence(self.lines[-1])
+# if end_match is None:
+#     raise FenceMatchError(f"Line '{self.lines[-1]}' is not a valid end fence.")
+
 class FencedDiv(ABC):
     """Base class for fenced div elements.
     
     Attributes:
         myst_directive (str): The MyST directive to convert to.
     """
+    directive: str
     myst_directive : str
 
-    def __init__(self, lines: list[str], marker: str):
+    def __init__(self, lines: list[str], start_marker: str, end_marker: str | None = None):
         """Initialize a FencedDiv with the given lines and marker.
-        
+
         Args:
             lines (list[str]): The lines comprising the fenced div element.
             marker (str): The marker used to fence the div element (e.g. ':::').
         """
         self.lines: list[str] = lines
-        self.marker: str = marker
+        self.start_marker: str = start_marker
+        self.end_marker: str = end_marker if end_marker is not None else start_marker
+
+        start_size = len(self.start_marker.strip())
+        end_size = len(self.end_marker.strip())
+        if start_size > end_size:
+            raise ValueError(f"Start marker is longer than end marker: '{start_size}' vs '{end_size}'.")
 
     def to_myst(self) -> list[str]:
         """Convert lines to MyST syntax.
@@ -89,16 +117,17 @@ class FencedDiv(ABC):
         Returns:
             list[str]: The lines converted to MyST syntax.
         """
-        result = [line for line in self.lines]
-        result[0] = f"{self.marker}{self.myst_directive}"
+        result = [f"{self.start_marker}{self.myst_directive}"] + self.lines + [self.end_marker]
         return result
 
 
 class QuestionsDiv(FencedDiv):
+    directive = "questions"
     myst_directive = "{important icon=false} 💭 Questions"
 
 
 class ObjectivesDiv(FencedDiv):
+    directive = "objectives"
     myst_directive = "{important icon=false} 🔎 Objectives"
 
 
@@ -180,12 +209,12 @@ class TabDiv(FencedDiv):
                 of the next '### ' heading or penultimate line (whichever comes first).
         """
         heading = self.lines[i].split(maxsplit=1)[1]
-        result = [f"{self.marker}{self.tab_item_directive(heading)}"]
+        result = [f"{self.start_marker}{self.tab_item_directive(heading)}"]
         i += 1
         while i < (len(self.lines) - 1) and not self.lines[i].startswith("### "):
             result.append(self.lines[i])
             i += 1
-        result.append(self.marker)
+        result.append(self.end_marker)
         return result, i
 
     def to_myst(self) -> list[str]:
@@ -196,17 +225,19 @@ class TabDiv(FencedDiv):
                 converted to MyST tab-item divs.
         """
         result = []
-        marker = f"{self.marker}:"  # add colon after marker to allow nested fenced div
-        result.append(f"{marker}{self.myst_directive}")
-        i = 1
-        while i < len(self.lines) - 1:
+        result.append(f"{self.start_marker}:{self.myst_directive}")
+        i = 0
+        while i < len(self.lines):
             if self.lines[i].startswith("### "):
                 tab_result, i = self.item_to_myst(i)
                 result += tab_result
             else:
                 result.append(self.lines[i])
                 i += 1
-        result.append(f"{marker}")
+        result.append(f"{self.end_marker}:")
+        # This isn't stable if this is nested then the outer div will need longer marker.
+        # We need this to extend all parent divs
+        # Or we just say tabs only supported at top level.
         return result
 
 
@@ -232,107 +263,98 @@ class CodeBlockDiv(FencedDiv):
     """
     myst_directive = "{code}"
 
-    def __init__(self, lines: list[str], marker: str, language: str):
+    def __init__(self, lines: list[str], language: str, start_marker: str = "```", end_marker: str | None = None):
         """Initialize a CodeBlockDiv with the given lines, marker, and language.
-        
+
         Args:
             lines (list[str]): The lines comprising the fenced div element.
             marker (str): The marker used to fence the div element (e.g. '```').
             language (str): The language of the code block (e.g. 'python').
         """
+        super().__init__(lines, start_marker, end_marker)
         self.language = language
-        super().__init__(lines, marker)
+        if any(char != "`" for char in start_marker.strip()):
+            raise ValueError(f"Start marker for code block must be backticks: '{start_marker}'")
+        if start_marker != end_marker and any(char != "`" for char in end_marker.strip()):
+            raise ValueError(f"End marker for code block must be backticks: '{end_marker}'")
 
     def to_myst(self) -> list[str]:
         """Convert lines to MyST syntax, adding the language to the code directive."""
-        result = self.lines.copy()
-        result[0] = f"{self.marker}{self.myst_directive} {self.language}"
+        result = [f"{self.start_marker}{self.myst_directive} {self.language}"] + self.lines + [self.end_marker]
         return result
 
 
-class Fence(ABC):
-    def __init__(self, marker: str):
-        self.marker = marker
+# def match_fence(line: str) -> Fence | None:
+#     """Match the fence of a fenced div element.
+
+#     Args:
+#         line (str): The line to match against the fence patterns.
+
+#     Returns:
+#         Fence | None: An instance of FenceStart or FenceEnd if the line matches a fence,
+#             or None if it does not match any fence.
+#     """
+#     marker_pattern: str = r"(\s*(?::{3,}|`{3,}))"  # match at least 3 colons or at least 3 backticks, with optional leading whitespace 
+#     directive_pattern: str = r"(.+)"               # match any characters except trailing whitespace (greedy)
+
+#     end_match: re.Match | None = re.match(rf"^{marker_pattern}\s*$", line)
+#     if end_match is not None:
+#         return FenceEnd(end_match.group(1))
+
+#     # Line cannot be both a start and end fence so only check for start if end is None
+#     start_match: re.Match | None = re.match(rf"^{marker_pattern}\s*{directive_pattern}\s*$", line)
+#     if start_match is not None:
+#         return FenceStart(start_match.group(1), start_match.group(2))
 
 
-class FenceStart(Fence):
-    def __init__(self, marker: str, directive: str):
-        super().__init__(marker)
-        self.directive = directive
-
-    def fenced_div(self, lines: list[str]) -> FencedDiv:
-        """Return the appropriate FencedDiv subclass for the given lines.
-
-        Args:
-            lines (list[str]): The lines comprising the fenced div element.
-
-        Returns:
-            FencedDiv: An instance of the appropriate FencedDiv subclass for the given lines.
-
-        Raises:
-            FenceDirectiveError: If the directive is unknown.
-        """
-        if self.directive == "questions":
-            return QuestionsDiv(lines, self.marker)
-        elif self.directive == "objectives":
-            return ObjectivesDiv(lines, self.marker)
-        elif self.directive == "keypoints":
-            return KeyPointsDiv(lines, self.marker)
-        elif self.directive == "instructor":
-            return InstructorDiv(lines, self.marker)
-        elif self.directive == "callout":
-            return CalloutDiv(lines, self.marker)
-        elif self.directive == "caution":
-            return CautionDiv(lines, self.marker)
-        elif self.directive == "prereq":
-            return PrereqDiv(lines, self.marker)
-        elif self.directive == "checklist":
-            return ChecklistDiv(lines, self.marker)
-        elif self.directive == "challenge":
-            return ChallengeDiv(lines, self.marker)
-        elif self.directive == "hint":
-            return HintDiv(lines, self.marker)
-        elif self.directive == "solution":
-            return SolutionDiv(lines, self.marker)
-        elif self.directive == "discussion":
-            return DiscussionDiv(lines, self.marker)
-        elif self.directive == "testimonial":
-            return TestimonialDiv(lines, self.marker)
-        elif self.directive == "tab":
-            return TabDiv(lines, self.marker)
-        elif self.directive == "group-tab":
-            return GroupTabDiv(lines, self.marker)
-        elif self.marker.strip().startswith("```"):
-            return CodeBlockDiv(lines, self.marker, self.directive)
-        else:
-            raise FenceDirectiveError(f"Unknown fenced div directive.")
-
-
-class FenceEnd(Fence):
-    """A match for the end of a fenced div element."""
-
-
-def match_fence(line: str) -> Fence | None:
-    """Match the fence of a fenced div element.
+# TOOD: we know the div type after the first line, so we should be able to create a fenced div before
+# we process the inner lines.
+def make_div(lines: list[str], directive: str, start_marker: str, end_marker: str | None = None) -> FencedDiv:
+    """Return the appropriate FencedDiv subclass for the given lines.
 
     Args:
-        line (str): The line to match against the fence patterns.
+        lines (list[str]): The lines comprising the fenced div element.
 
     Returns:
-        Fence | None: An instance of FenceStart or FenceEnd if the line matches a fence,
-            or None if it does not match any fence.
+        FencedDiv: An instance of the appropriate FencedDiv subclass for the given lines.
+
+    Raises:
+        FenceDirectiveError: If the directive is unknown.
     """
-    marker_pattern: str = r"(\s*(?::{3,}|`{3,}))"  # match at least 3 colons or at least 3 backticks, with optional leading whitespace 
-    directive_pattern: str = r"(.+)"               # match any characters except trailing whitespace (greedy)
-
-    end_match: re.Match | None = re.match(rf"^{marker_pattern}\s*$", line)
-    if end_match is not None:
-        return FenceEnd(end_match.group(1))
-
-    # Line cannot be both a start and end fence so only check for start if end is None
-    start_match: re.Match | None = re.match(rf"^{marker_pattern}\s*{directive_pattern}\s*$", line)
-    if start_match is not None:
-        return FenceStart(start_match.group(1), start_match.group(2))
+    if directive == "questions":
+        return QuestionsDiv(lines, start_marker)
+    elif directive == "objectives":
+        return ObjectivesDiv(lines, start_marker)
+    elif directive == "keypoints":
+        return KeyPointsDiv(lines, start_marker)
+    elif directive == "instructor":
+        return InstructorDiv(lines, start_marker)
+    elif directive == "callout":
+        return CalloutDiv(lines, start_marker)
+    elif directive == "caution":
+        return CautionDiv(lines, start_marker)
+    elif directive == "prereq":
+        return PrereqDiv(lines, start_marker)
+    elif directive == "checklist":
+        return ChecklistDiv(lines, start_marker)
+    elif directive == "challenge":
+        return ChallengeDiv(lines, start_marker)
+    elif directive == "hint":
+        return HintDiv(lines, start_marker)
+    elif directive == "solution":
+        return SolutionDiv(lines, start_marker)
+    elif directive == "discussion":
+        return DiscussionDiv(lines, start_marker)
+    elif directive == "testimonial":
+        return TestimonialDiv(lines, start_marker)
+    elif directive == "tab":
+        return TabDiv(lines, start_marker)
+    elif directive == "group-tab":
+        return GroupTabDiv(lines, start_marker)
+    elif start_marker.strip().startswith("```"):
+        return CodeBlockDiv(lines, start_marker, directive)
+    else:
+        raise FenceDirectiveError(f"Unknown fenced div directive.")
 
 
 class DivConverter:
@@ -365,17 +387,17 @@ class DivConverter:
         result = []
         while i < len(self.lines):
             line = self.lines[i]
-            fence = match_fence(line)
-            if fence is None:
-                result.append(line)
-                i += 1
-            elif isinstance(fence, FenceEnd):
+            end_match = match_fence(line)
+            if end_match is not None:
                 if depth == 0:
                     raise DivConversionError(f"Unexpected end fence '{line}'.", i)
                 # Closing fence of the enclosing div - hand control back to caller
                 return result, i
-            elif isinstance(fence, FenceStart):
+
+            start_match = match_fence(line, directive_pattern=r"(.+)")
+            if start_match is not None:
                 j = i + 1
+                # At this point we know what kind of div we have
 
                 # Recursively convert the body (inner divs are converted first)
                 inner, j = self.convert_from(j, depth + 1)
@@ -405,9 +427,13 @@ class DivConverter:
                     if div.language == "output":
                         continue  # skip output blocks entirely
 
+                if isinstance(div, TabDiv) and depth > 0:
+                    raise DivConversionError(f"Nested tab divs are not supported.", i)
+
                 result += div.to_myst()
             else:
-                raise TypeError(f"Unexpected fence type: {type(fence)}")
+                result.append(line)
+                i += 1
         return result, i
 
 
