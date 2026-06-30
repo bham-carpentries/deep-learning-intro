@@ -69,7 +69,6 @@ class FencedDiv(ABC):
     """Base class for fenced div elements.
     
     Attributes:
-        directive (str): The directive of the fenced div element.
         myst_directive (str): The MyST directive to convert to.
     """
     myst_directive : str
