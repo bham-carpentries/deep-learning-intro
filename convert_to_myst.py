@@ -34,11 +34,9 @@ converted to MyST code blocks.
 Any top-level code block with the directive "output" are skipped entirely.
 """
 import argparse
-from textwrap import indent
 import jupytext
 import re
 import sys
-from abc import ABC
 from typing import NamedTuple
 
 
@@ -281,7 +279,7 @@ class DivConverter:
         elif directive in DIRECTIVE_MAP:
             return Fence(directive=DIRECTIVE_MAP[directive], level=level, indent=indent)
         else:
-            raise FenceDirectiveError(f"Unknown fenced div directive.")
+            raise FenceDirectiveError(f"Unknown fenced div directive '{directive}'.")
 
     def convert(self) -> list[str]:
         """Convert all fenced div elements in lines to MyST syntax.
@@ -388,7 +386,7 @@ def main():
     )
     args = parser.parse_args()
 
-    with open(args.input, "r") as file:
+    with open(args.input, "r", encoding="utf-8") as file:
         lines = file.read().splitlines()
 
     converter = DivConverter(lines, instructor=args.instructor, language=args.language)
@@ -408,7 +406,7 @@ def main():
     if args.output is None:
         sys.stdout.write(s)
     else:
-        with open(args.output, "w") as file:
+        with open(args.output, "w", encoding="utf-8") as file:
             file.write(s)
 
 
