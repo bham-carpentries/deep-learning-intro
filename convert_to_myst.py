@@ -113,18 +113,19 @@ class Fence:
         self.indent: int = indent  # number of spaces to indent the div fences
 
     def fencepost(self) -> str:
+        """Return the fencepost string."""
         return f"{' ' * self.indent}{self.marker * (self.min_markers + self.level)}"
 
     def start(self, post: str) -> str:
+        """Return the start of the fenced div element."""
         return f"{post}{self.directive}"
 
-    def from_carpentries(self, lines: list[str]) -> FencedDiv:
+    def __call__(self, lines: list[str]) -> FencedDiv:
         """Wrap the lines as a fenced div from the Carpentries syntax
 
         Returns:
             FencedDiv: The lines converted to MyST syntax.
         """
-
         post = self.fencepost()
         result = [self.start(post)] + lines + [post]
         return FencedDiv(lines=result, level=self.level)
@@ -142,7 +143,7 @@ class TabFence(Fence):
     The marker is used to fence the tab items and is increased by one colon for the
     outer tab set.
     """
-    directive = "{tab-set}"
+    name = "tab-set"
 
     def __init__(self, level: int = 0, indent: int = 0):
         """Initialize a TabFence with the given lines and marker.
@@ -151,59 +152,11 @@ class TabFence(Fence):
             level (int): The level of the tab fence, used to determine the number of colons to use for the fence.
             indent (int): The number of spaces to indent the div fences.
         """
-        self.level: int = level
-        self.indent: int = indent
+        super().__init__(f"{{{self.name}}}", level, indent)
 
     def tab_item_directive(self, heading: str) -> str:
         """Return the MyST tab-item directive with the given heading."""
         return f"{{tab-item}} {heading}"
-
-    def item_from_carpentries(self, lines: list[str], i: int) -> tuple[list[str], int]:
-        """Convert a level-3 heading block to a MyST tab-item block.
-
-        Starting at index i (a '### heading' line), collects lines until the
-        next heading or closing fence, then wraps them in a tab-item div.
-        Returns (converted_lines, next_i) where next_i is the index of the
-        next '### ' heading or the closing fence.
-
-        Args:
-            i (int): The index of the current line (a '### heading' line).
-
-        Returns:
-            tuple[list[str], int]: A tuple containing the converted lines and the index
-                of the next '### ' heading or penultimate line (whichever comes first).
-        """
-        heading = lines[i].split(maxsplit=1)[1]
-        post = self.fencepost()
-        result = [f"{post}{self.tab_item_directive(heading)}"]
-        i += 1
-        while i < (len(lines) - 1) and not lines[i].lstrip().startswith("### "):
-            result.append(lines[i])
-            i += 1
-        result.append(post)
-        return result, i
-
-    def from_carpentries(self, lines: list[str]) -> list[str]:
-        """Convert lines to MyST syntax, handling nested tab items.
-        
-        Returns:
-            list[str]: The lines converted to MyST syntax, with nested tab items
-                converted to MyST tab-item divs.
-        """
-        result = []
-        level = self.level + 1
-        post = f"{' ' * self.indent}{self.marker * (self.min_markers + level)}"
-        result.append(self.start(post))
-        i = 0
-        while i < len(lines):
-            if lines[i].lstrip().startswith("### "):
-                tab_result, i = self.item_from_carpentries(lines, i)
-                result += tab_result
-            else:
-                result.append(lines[i])
-                i += 1
-        result.append(post)
-        return FencedDiv(lines=result, level=level)
 
 
 class GroupTabFence(TabFence):
@@ -272,14 +225,13 @@ class DivConverter:
         if post.lstrip().startswith("```"):
             # Assume the language is the directive
             return CodeFence(directive, level=level, indent=indent)
-        elif directive == "tab":
-            return TabFence(level=level, indent=indent)
-        elif directive == "group-tab":
-            return GroupTabFence(level=level, indent=indent)    
-        elif directive in DIRECTIVE_MAP:
+        if directive == "tab":
+            return TabFence(level=level + 1, indent=indent)
+        if directive == "group-tab":
+            return GroupTabFence(level=level + 1, indent=indent)
+        if directive in DIRECTIVE_MAP:
             return Fence(directive=DIRECTIVE_MAP[directive], level=level, indent=indent)
-        else:
-            raise FenceDirectiveError(f"Unknown fenced div directive '{directive}'.")
+        raise FenceDirectiveError(f"Unknown fenced div directive '{directive}'.")
 
     def convert(self) -> list[str]:
         """Convert all fenced div elements in lines to MyST syntax.
@@ -340,10 +292,14 @@ class DivConverter:
                     if fence.language == "output":
                         continue  # skip output blocks entirely
 
-                div = fence.from_carpentries(inner)
+                if isinstance(fence, TabFence):
+                    inner = self.convert_tab_item_from(inner, fence)
+
+                div = fence(inner)
 
                 if parent is not None and div.level >= parent.level:
-                    parent.level = div.level + 1  # Ensure parent level is greater than child level
+                    # Ensure parent level is greater than child level
+                    parent.level = div.level + 1
 
                 result += div.lines
             else:
@@ -351,6 +307,28 @@ class DivConverter:
                 i += 1
         return result, i
 
+    def convert_tab_item_from(self, lines: list[str], parent: TabFence):
+        """Convert level-3 headings in lines to MyST tab-item directives."""
+        i = 0
+        result = []
+        while i < len(lines):
+            line = lines[i]
+            if line.lstrip().startswith("### "):
+                # Convert to tab-item directive
+                heading = line.split(maxsplit=1)[1]
+                directive = parent.tab_item_directive(heading)
+                fence = Fence(directive, level=parent.level - 1, indent=parent.indent)
+                inner = []
+                i += 1
+                while i < len(lines) and not line.lstrip().startswith("### "):
+                    inner.append(lines[i])
+                    i += 1
+                div = fence(inner)
+                result += div.lines
+            else:
+                result.append(line)
+                i += 1
+        return result
 
 def main():
     """Main function to parse command-line arguments and convert a Markdown file to MyST syntax."""
