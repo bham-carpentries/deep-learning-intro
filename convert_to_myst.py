@@ -502,7 +502,7 @@ def main():
         "--format", "-f",
         type=str,
         choices=["md", "ipynb"],
-        default="md",
+        # default="md",
     )
     parser.add_argument(
         "--language", "-L",
@@ -511,6 +511,19 @@ def main():
         help="Language of top-level code blocks to convert to executable code-cells.",
     )
     args = parser.parse_args()
+
+    if args.format is None and args.output is not None:
+        # Attempt to get format from output file extension
+        if args.output.endswith(".md"):
+            args.format = "md"
+        elif args.output.endswith(".ipynb"):
+            args.format = "ipynb"
+        else:
+            print("Error: Could not determine output format from file extension. Please specify --format.")
+            sys.exit(1)
+    elif args.output is None:
+        # Default to md if no output file is specified
+        args.format = "md"
 
     with open(args.input, "r", encoding="utf-8") as file:
         lines = file.read().splitlines()
