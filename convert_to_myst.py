@@ -306,6 +306,39 @@ class CodeCellFence(CodeFence):
     name = "code-cell"
 
 
+class FigureFence(Fence):
+    """A fenced div element that contains an image.
+
+    The MyST directive is '{image} path' where path is the path to the image file.
+    """
+    name: str = "figure"
+
+    def __init__(self, path: str, level: int = 0, indent: int = 0, alt: str | None = None):
+        """Initialize a FigureFence with the given lines, marker, and path.
+
+        Args:
+            lines (list[str]): The lines comprising the fenced div element.
+            marker (str): The marker used to fence the div element (e.g. ':::').
+            path (str): The path to the image file.
+        """
+        super().__init__(level=level, indent=indent)
+        self.path: str = path
+        self.alt: str | None = alt
+
+    @property
+    def options(self) -> list[str]:
+        """List of options for the image fence. Currently, there are no options for image fences."""
+        options = []
+        if self.alt is not None:
+            options.append(f"alt=\"{self.alt}\"")
+        return options
+
+    @property
+    def text(self) -> str | None:
+        """The text which follows the main fence directive (i.e. the image path)."""
+        return self.path
+
+
 class DivConverter:
     """Convert fenced div elements in The Carpentries Markdown to MyST syntax."""
     min_markers: int = 3
@@ -417,9 +450,31 @@ class DivConverter:
                     parent.level = div.level + 1
 
                 result += div.lines
-            else:
-                result.append(line)
+                continue
+
+            # If the line matches image pattern, convert it to MyST image directive
+            image_match = re.match(r"!\[(.*?)\]\((.*?)\)", line)
+
+            if image_match is not None:
+                level = 0
+                if parent is not None:
+                    level = parent.level - 1
+                if level < 0:
+                    level = 0
+                    parent.level = 1
+                caption = image_match.group(1)
+                # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
+                path = image_match.group(2)
+                # TODO: capture the alt text from lines if {alt="..."} is present
+                figure_fence = FigureFence(path, level=level, alt=caption)
+                div = figure_fence([caption])
+                result += div.lines
                 i += 1
+                # TODO: put all of this in another method
+                continue
+
+            result.append(line)
+            i += 1
 
         return result, i
 
