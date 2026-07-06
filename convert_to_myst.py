@@ -493,7 +493,7 @@ def main():
         help="Path to the output MyST file.",
     )
     parser.add_argument(
-        "--instructor", "-i",
+        "--instructor", "-I",
         action="store_true",
         help="Include instructor notes in the output.",
     )
@@ -504,7 +504,7 @@ def main():
         default="md",
     )
     parser.add_argument(
-        "--language", "-l",
+        "--language", "-L",
         type=str,
         default="python",
         help="Language of top-level code blocks to convert to executable code-cells.",
