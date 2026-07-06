@@ -373,7 +373,8 @@ class DivConverter:
                 markers = start_match.group(1)
                 directive = start_match.group(2)
 
-                if fence := self.make_fence(markers, directive, depth) is None:
+                fence = self.make_fence(markers, directive, depth)
+                if fence is None:
                     raise DivConversionError(
                         f"Failed to create fenced div from directive '{line}'.", i
                     )
