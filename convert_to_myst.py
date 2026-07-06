@@ -328,9 +328,17 @@ class DivConverter:
     }
 
     def __init__(self, lines: list[str], instructor: bool = False, language: str = "python"):
-        self.lines = lines
-        self.instructor = instructor
-        self.language = language
+        """Initialize a DivConverter with the given lines.
+
+        Args:
+            lines (list[str]): The lines comprising the fenced div elements.
+            instructor (bool): Whether to include instructor notes in the output.
+            language (str): The language of top-level code blocks to convert to executable
+                code-cells.
+        """
+        self.lines: list[str] = lines
+        self.instructor: bool = instructor
+        self.language: str = language
 
     def convert(self) -> list[str]:
         """Convert all fenced div elements in lines to MyST syntax.
@@ -380,7 +388,11 @@ class DivConverter:
                     )
 
                 inner, i = self.convert_from(i + 1, depth + 1, parent=fence)
-                # j now points at the closing fence of this div
+                # i now points at the closing fence of this div
+
+                if isinstance(fence, TabFence):
+                    grouped = directive == "group-tab"
+                    inner = self.convert_tab_item_from(inner, fence, grouped=grouped)
 
                 i += 1  # Move past the closing fence for the next iteration
 
@@ -391,10 +403,6 @@ class DivConverter:
                 if isinstance(fence, CodeFence) and depth == 0:
                     if fence.language == "output":
                         continue  # skip output blocks entirely
-
-                if isinstance(fence, TabFence):
-                    grouped = directive == "group-tab"
-                    inner = self.convert_tab_item_from(inner, fence, grouped=grouped)
 
                 div = fence(inner)
 
@@ -408,13 +416,54 @@ class DivConverter:
                 i += 1
         return result, i
 
+    def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
+        """Return the appropriate Fence subclass for the given marker and directive.
+
+        Args:
+            markers (str): The Carpentries fence markers (e.g. ':::' or '```').
+            directive (str): The Carpentries fence directive.
+            depth (int): The depth of the fenced div element.
+
+        Returns:
+            Fence or None: An instance of the appropriate Fence subclass for the given lines.
+        """
+        level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
+        indent = len(markers) - len(markers.lstrip())
+
+        # Code elemnents
+        if markers.lstrip().startswith("```"):
+            # Assume the language is the directive
+            if directive == self.language and depth == 0:
+                return CodeCellFence(level=level, indent=indent, language=directive)
+            return CodeFence(level=level, indent=indent, language=directive)
+
+        # Tabbed elements
+        if directive in {"tab", "group-tab"}:
+            return TabFence(level=level, indent=indent)
+
+        # Admonition elements
+        admonition = self.admonition_map.get(directive)
+        if admonition is not None:
+            return admonition[0](level=level, indent=indent, **admonition[1])
+
+        return None
+
     def convert_tab_item_from(
         self,
         lines: list[str],
         parent: TabFence,
         grouped: bool = False
     ) -> list[str]:
-        """Convert level-3 headings in lines to MyST tab-item directives."""
+        """Convert level-3 headings in lines to MyST tab-item directives.
+
+        Args:
+            lines (list[str]): The lines to convert.
+            parent (TabFence): The parent tab fence.
+            grouped (bool): Whether the tab items are grouped (i.e. have a sync attribute).
+
+        Returns:
+            list[str]: The lines converted to MyST syntax.
+        """
         i = 0
         num_items = 0
         result = []
@@ -444,38 +493,6 @@ class DivConverter:
             # Ensure that the parent tab set is fenced with one more colon than the tab items
             parent.level += 1
         return result
-
-    def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
-        """Return the appropriate Fence subclass for the given marker and directive.
-
-        Args:
-            markers (str): The fence markers (e.g. ':::' or '```').
-            directive (str): The directive.
-            depth (int): The depth of the fenced div element.
-
-        Returns:
-            Fence: An instance of the appropriate Fence subclass for the given lines.
-        """
-        level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
-        indent = len(markers) - len(markers.lstrip())
-
-        # Code elemnents
-        if markers.lstrip().startswith("```"):
-            # Assume the language is the directive
-            if directive == self.language and depth == 0:
-                return CodeCellFence(level=level, indent=indent, language=directive)
-            return CodeFence(level=level, indent=indent, language=directive)
-
-        # Tabbed elements
-        if directive in {"tab", "group-tab"}:
-            return TabFence(level=level, indent=indent)
-
-        # Admonition elements
-        admonition = self.admonition_map.get(directive)
-        if admonition is not None:
-            return admonition[0](level=level, indent=indent, **admonition[1])
-
-        return None
 
 
 def main():
