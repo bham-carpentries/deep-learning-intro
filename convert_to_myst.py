@@ -367,9 +367,11 @@ class DivConverter:
                 where the error occurred.
         """
         result = []
+
         while i < len(self.lines):
             line = self.lines[i]
             end_match = re.match(rf"^{self.marker_pattern}\s*$", line)
+
             if end_match is not None:
                 if depth == 0:
                     raise DivConversionError(f"Unexpected end fence '{line}'.", i)
@@ -377,6 +379,7 @@ class DivConverter:
                 return result, i
 
             start_match = re.match(rf"^({self.marker_pattern})\s*({self.directive_pattern})\s*$", line)
+
             if start_match is not None:
                 markers = start_match.group(1)
                 directive = start_match.group(2)
@@ -387,14 +390,15 @@ class DivConverter:
                         f"Failed to create fenced div from directive '{line}'.", i
                     )
 
+                # Recursively convert lines until the closing fence of the current div is found
                 inner, i = self.convert_from(i + 1, depth + 1, parent=fence)
-                # i now points at the closing fence of this div
 
                 if isinstance(fence, TabFence):
+                    # Convert tab items under set of tabs to MyST tab-item directives
                     grouped = directive == "group-tab"
                     inner = self.convert_tab_item_from(inner, fence, grouped=grouped)
 
-                i += 1  # Move past the closing fence for the next iteration
+                i += 1  # Move past the closing fence for the next iteration of the loop
 
                 if not self.instructor and directive == "instructor":
                     # Skip instructor notes if the flag is not set
@@ -402,8 +406,10 @@ class DivConverter:
 
                 if isinstance(fence, CodeFence) and depth == 0:
                     if fence.language == "output":
-                        continue  # skip output blocks entirely
+                        # Skip output blocks entirely
+                        continue
 
+                # Create the fenced div element
                 div = fence(inner)
 
                 if parent is not None and div.level >= parent.level:
@@ -414,6 +420,7 @@ class DivConverter:
             else:
                 result.append(line)
                 i += 1
+
         return result, i
 
     def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
@@ -464,12 +471,14 @@ class DivConverter:
         Returns:
             list[str]: The lines converted to MyST syntax.
         """
+        level_3_heading = "### "
         i = 0
         num_items = 0
         result = []
+
         while i < len(lines):
-            if lines[i].lstrip().startswith("### "):
-                # Convert to tab-item directive
+            if lines[i].lstrip().startswith(level_3_heading):
+                # Convert to tab-item fence
                 heading = lines[i].split(maxsplit=1)[1]
                 sync = heading.lower().replace(" ", "-") if grouped else None
                 fence = TabItemFence(
@@ -478,20 +487,26 @@ class DivConverter:
                     heading=heading,
                     sync=sync
                 )
+
+                # Collect all lines until the next level-3 heading or end of input
                 inner = []
                 i += 1
-                while i < len(lines) and not lines[i].lstrip().startswith("### "):
+                while i < len(lines) and not lines[i].lstrip().startswith(level_3_heading):
                     inner.append(lines[i])
                     i += 1
+
+                # Create the fenced div for the tab item and add it to the result
                 div = fence(inner)
                 result += div.lines
                 num_items += 1
             else:
                 result.append(lines[i])
                 i += 1
+
         if num_items > 0:
-            # Ensure that the parent tab set is fenced with one more colon than the tab items
+            # Ensure that the parent tab set is fenced with one more marker than the tab items
             parent.level += 1
+
         return result
 
 
@@ -529,8 +544,8 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.format is None and args.output is not None:
-        # Attempt to get format from output file extension
+    # Attempt to get format from output file extension
+    if args.format is None and args.output is not None:    
         if args.output.endswith(".md"):
             args.format = "md"
         elif args.output.endswith(".ipynb"):
