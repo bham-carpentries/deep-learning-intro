@@ -34,35 +34,12 @@ converted to MyST code blocks.
 Any top-level code block with the directive "output" are skipped entirely.
 """
 import argparse
-import jupytext
 import re
 import sys
+from abc import ABC, abstractmethod
 from typing import NamedTuple
 
-
-DIRECTIVE_MAP: dict[str, str] = {
-    "questions": "{important icon=false} 💭 Questions",
-    "objectives": "{important icon=false} 🔎 Objectives",
-    "keypoints": "{important icon=false} 🔑 Key Points",
-    "instructor": "{note .dropdown icon=false} ✍️ Instructor Note",
-    "callout": "{attention icon=false} 🔔 Callout",
-    "caution": "{danger icon=false} ⚠️ Caution",
-    "prereq": "{note icon=false} ✅ Prerequisites",
-    "checklist": "{note icon=false} 📝 Checklist",
-    "challenge": "{tip icon=false} ⚡️ Challenge",
-    "hint": "{hint .dropdown icon=false} 💡 Hint",
-    "solution": "{hint .dropdown icon=false} Solution",
-    "discussion": "{tip icon=false} 💬 Discussion",
-    "testimonial": "{note icon=false} ❤️ Testimonial"
-}
-
-
-class FenceStartError(Exception):
-    """Exception raised when a fence match is not a fence start."""
-
-
-class FenceMatchError(Exception):
-    """Exception raised when a fence match is not correct."""
+import jupytext
 
 
 class FenceDirectiveError(Exception):
@@ -87,90 +64,210 @@ class DivConversionError(Exception):
 
 
 class FencedDiv(NamedTuple):
+    """A fenced div element."""
     lines: list[str]
-    level: Fence
+    level: int
 
 
-class Fence:
-    """Base class for fenced div elements.
-    
+class Dropdown(NamedTuple):
+    """A dropdown element that can be used in an admonition."""
+    is_open: bool = False
+
+
+class Fence(ABC):
+    """Base class for a MyST fence.
+
     Attributes:
-        directive (str): The MyST directive to convert to.
+        name (str): The name of the fenced div element.
+        marker (str): The marker to use for the fence.
+        min_markers (int): The minimum number of markers to use for the fence.
+        level (int): The level of the fence, used to determine the number of markers to
+            use for the fence.
+        indent (int): The number of spaces to indent the div fences.
     """
+    name: str
     marker: str = ":"
     min_markers: int = 3
 
-    def __init__(self, directive: str, level: int = 0, indent: int = 0):
+    def __init__(self, level: int = 0, indent: int = 0):
         """Initialize a Fence with the given lines and marker.
 
         Args:
-            directive (str): The MyST directive to convert to.
-            level (int): The level of the fence, used to determine the number of colons to use for the fence.
-            indent (int): The number of spaces to indent the div fences.
+            level (int): The level of the fence, used to determine the number of markers
+                to use for the fence.
+            indent (int): The number of spaces to indent the fence.
         """
-        self.directive: str = directive
-        self.level: int = level
-        self.indent: int = indent  # number of spaces to indent the div fences
+        self.level = level
+        self.indent = indent
 
-    def fencepost(self) -> str:
-        """Return the fencepost string."""
+    @property
+    @abstractmethod
+    def options(self) -> list[str]:
+        """A list of options for the fence directive."""
+
+    @property
+    @abstractmethod
+    def text(self) -> str | None:
+        """The text which follows the main fence directive."""
+
+    def mark(self) -> str:
+        """Return the fence markers."""
         return f"{' ' * self.indent}{self.marker * (self.min_markers + self.level)}"
 
-    def start(self, post: str) -> str:
-        """Return the start of the fenced div element."""
-        return f"{post}{self.directive}"
+    def direct(self) -> str:
+        """Return the fence directive."""
+        parts = [f"{{{" ".join([self.name] + self.options)}}}"]
+        if self.text:
+            parts.append(self.text)
+        return " ".join(parts)
 
     def __call__(self, lines: list[str]) -> FencedDiv:
-        """Wrap the lines as a fenced div from the Carpentries syntax
+        """Wrap the lines as a fenced div.
 
         Returns:
             FencedDiv: The lines converted to MyST syntax.
         """
-        post = self.fencepost()
-        result = [self.start(post)] + lines + [post]
+        markers = self.mark()
+        result = [f"{markers}{self.direct()}"] + lines + [markers]
         return FencedDiv(lines=result, level=self.level)
 
 
-class TabFence(Fence):
-    """A fenced div element that contains a set of tabbed elements.
-    
-    The Carpentries defines each tab in a tab block with a level-3 heading. These
-    will need converting to MyST tab-item div elements in the following way:
-    tab --> {tab-set}
-    then all level-3 headings are converted to '{tab-item} Heading' where Heading is the
-    text of the level-3 heading.
+class AdmonitionFence(Fence):
+    """An admonition fence."""
+    name: str = "admonition"
 
-    The marker is used to fence the tab items and is increased by one colon for the
-    outer tab set.
-    """
+    def __init__(
+        self,
+        level: int = 0,
+        indent: int = 0,
+        title: str | None = None,
+        show_icon: bool = False,
+        dropdown: Dropdown | None = None
+    ):
+        """Initialize a Fence with the given lines and marker.
+
+        Args:
+            level (int): The level of the fence, used to determine the number of markers
+                to use for the fence.
+            indent (int): The number of spaces to indent the div fences.
+        """
+        super().__init__(level=level, indent=indent)
+        self.title: str | None = title
+        self.show_icon: bool = show_icon
+        self.dropdown: Dropdown | None = dropdown
+
+    @property
+    def options(self) -> list[str]:
+        """Return the options to use for the fenced div element."""
+        options = [f"icon={str(self.show_icon).lower()}"]
+        if self.dropdown is not None:
+            is_open = str(self.dropdown.is_open).lower()
+            options += [".dropdown", f"open={is_open}"]
+        return options
+
+    @property
+    def text(self) -> str | None:
+        """The text which follows the main fence directive (i.e. the admonition title)."""
+        return self.title
+
+
+class ImportantFence(AdmonitionFence):
+    """An important admonition fence."""
+    name = "important"
+
+
+class NoteFence(AdmonitionFence):
+    """A note admonition fence."""
+    name = "note"
+
+
+class AttentionFence(AdmonitionFence):
+    """An attention admonition fence."""
+    name = "attention"
+
+
+class DangerFence(AdmonitionFence):
+    """A danger admonition fence."""
+    name = "danger"
+
+
+class TipFence(AdmonitionFence):
+    """A tip admonition fence."""
+    name = "tip"
+
+
+class HintFence(AdmonitionFence):
+    """A hint admonition fence."""
+    name = "hint"
+
+
+class TabItemFence(Fence):
+    """A tab item fence."""
+    name = "tab-item"
+
+    def __init__(
+        self,
+        level: int = 0,
+        indent: int = 0,
+        heading: str | None = None,
+        sync: str | None = None
+    ):
+        """Initialize a TabItemFence with the given lines and marker.
+
+        Args:
+            level (int): The level of the fence, used to determine the number of markers
+                to use for the fence.
+            indent (int): The number of spaces to indent the div fences.
+            heading (str or None): The heading of the tab item.
+            sync (str or None): The synchronization attribute for the tab item.
+        """
+        super().__init__(level=level, indent=indent)
+        self.heading: str | None = heading
+        self.sync: str | None = sync
+
+    @property
+    def options(self) -> list[str]:
+        """List of options for the tab item fence."""
+        options = []
+        if self.sync is not None:
+            options.append(f"sync={self.sync}")
+        return options
+
+    @property
+    def text(self) -> str | None:
+        """The text which follows the main fence directive (i.e. the tab item heading)."""
+        return self.heading
+
+
+class TabFence(Fence):
+    """A tab set fence."""
     name = "tab-set"
 
     def __init__(self, level: int = 0, indent: int = 0):
         """Initialize a TabFence with the given lines and marker.
 
         Args:
-            level (int): The level of the tab fence, used to determine the number of colons to use for the fence.
+            level (int): The level of the tab fence, used to determine the number of
+                markers to use for the fence.
             indent (int): The number of spaces to indent the div fences.
         """
-        super().__init__(f"{{{self.name}}}", level, indent)
+        super().__init__(level=level, indent=indent)
 
-    def tab_item_directive(self, heading: str) -> str:
-        """Return the MyST tab-item directive with the given heading."""
-        return f"{{tab-item}} {heading}"
-
-
-class GroupTabFence(TabFence):
-    """A fenced div element that contains a set of tabbed elements with synchronized headings."""
-
-    def tab_item_directive(self, heading: str) -> str:
-        """Return the MyST tab-item directive with the given heading.
-
-        The sync attribute is set to the heading converted to lowercase and with spaces
-        replaced by hyphens.
+    @property
+    def options(self) -> list[str]:
+        """List of options for the tab set fence.
+        
+        Currently, there are no options for tab sets.
         """
-        # convert heading to lowercase and replace spaces with hyphens
-        sync = heading.lower().replace(" ", "-")
-        return f"{{tab-item sync={sync}}} {heading}"
+        return []
+
+    @property
+    def text(self) -> str | None:
+        """The text which follows the main fence directive.
+        
+        Currently, there is no textfor tab sets.
+        """
+        return None
 
 
 class CodeFence(Fence):
@@ -179,9 +276,10 @@ class CodeFence(Fence):
     The MyST directive is '{code} language' where language is the language of the code
     block (e.g. 'python').
     """
-    marker = "`"
+    name: str = "code"
+    marker: str = "`"
 
-    def __init__(self, language: str, level: int = 0, indent: int = 0):
+    def __init__(self, level: int = 0, indent: int = 0, language: str | None = None):
         """Initialize a CodeFence with the given lines, marker, and language.
 
         Args:
@@ -189,49 +287,50 @@ class CodeFence(Fence):
             marker (str): The marker used to fence the div element (e.g. '```').
             language (str): The language of the code block (e.g. 'python').
         """
-        self.language = language
-        super().__init__("{code}", level, indent)
+        super().__init__(level=level, indent=indent)
+        self.language: str | None = language
 
-    def start(self, post: str) -> str:
-        """The start of the code fence."""
-        return f"{post}{self.directive} {self.language}"
+    @property
+    def options(self) -> list[str]:
+        """List of options for the code fence. Currently, there are no options for code fences."""
+        return []
+
+    @property
+    def text(self) -> str | None:
+        """The text which follows the main fence directive (i.e. the code language)."""
+        return self.language
+
+
+class CodeCellFence(CodeFence):
+    """A fenced div element that contains an executable code cell."""
+    name = "code-cell"
 
 
 class DivConverter:
+    """Convert fenced div elements in The Carpentries Markdown to MyST syntax."""
+    min_markers: int = 3
     marker_pattern: str = r"\s*(?::{3,}|`{3,})"
     directive_pattern: str = r".+"
+    admonition_map: dict[str, tuple[type[AdmonitionFence], dict]] = {
+        "questions": (ImportantFence, {"title": "💭 Questions"}),
+        "objectives": (ImportantFence, {"title": "🎯 Objectives"}),
+        "keypoints": (ImportantFence, {"title": "🔑 Key Points"}),
+        "instructor": (NoteFence, {"title": "✍️ Instructor Note", "dropdown": Dropdown()}),
+        "callout": (AttentionFence, {"title": "⚠️ Callout"}),
+        "caution": (DangerFence, {"title": "⚠️ Caution"}),
+        "prereq": (NoteFence, {"title": "✅ Prerequisites"}),
+        "checklist": (NoteFence, {"title": "📝 Checklist"}),
+        "challenge": (TipFence, {"title": "⚡️ Challenge"}),
+        "hint": (HintFence, {"title": "💡 Hint", "dropdown": Dropdown()}),
+        "solution": (HintFence, {"title": "Solution", "dropdown": Dropdown()}),
+        "discussion": (TipFence, {"title": "💬 Discussion"}),
+        "testimonial": (NoteFence, {"title": "❤️ Testimonial"}),
+    }
 
     def __init__(self, lines: list[str], instructor: bool = False, language: str = "python"):
         self.lines = lines
         self.instructor = instructor
         self.language = language
-
-    def make_fence(self, post: str, directive: str) -> Fence:
-        """Return the appropriate Fence subclass for the given marker and directive.
-
-        Args:
-            post (str): The fencepost (e.g. ':::' or '```').
-            directive (str): The directive.
-
-        Returns:
-            Fence: An instance of the appropriate Fence subclass for the given lines.
-
-        Raises:
-            FenceDirectiveError: If the directive is unknown.
-        """
-        level = len(post.strip()) - 3
-        indent = len(post) - len(post.lstrip())
-
-        if post.lstrip().startswith("```"):
-            # Assume the language is the directive
-            return CodeFence(directive, level=level, indent=indent)
-        if directive == "tab":
-            return TabFence(level=level + 1, indent=indent)
-        if directive == "group-tab":
-            return GroupTabFence(level=level + 1, indent=indent)
-        if directive in DIRECTIVE_MAP:
-            return Fence(directive=DIRECTIVE_MAP[directive], level=level, indent=indent)
-        raise FenceDirectiveError(f"Unknown fenced div directive '{directive}'.")
 
     def convert(self) -> list[str]:
         """Convert all fenced div elements in lines to MyST syntax.
@@ -242,7 +341,12 @@ class DivConverter:
         result, _ = self.convert_from(0)
         return result
 
-    def convert_from(self, i: int, depth: int = 0, parent: Fence | None = None) -> tuple[list[str], int]:
+    def convert_from(
+        self,
+        i: int,
+        depth: int = 0,
+        parent: Fence | None = None
+    ) -> tuple[list[str], int]:
         """Process lines from index i, returning (result, next_i, level).
 
         Stops and returns when a closing fence is encountered (so the caller
@@ -266,14 +370,13 @@ class DivConverter:
 
             start_match = re.match(rf"^({self.marker_pattern})\s*({self.directive_pattern})\s*$", line)
             if start_match is not None:
-                post = start_match.group(1)
+                markers = start_match.group(1)
                 directive = start_match.group(2)
 
-                try:
-                    fence = self.make_fence(post, directive)
-                except FenceDirectiveError as e:
-                    # Re-raise as DivConversionError with the line number of the start fence
-                    raise DivConversionError(f"Failed to create fenced div from directive '{line}'.", i) from e
+                if fence := self.make_fence(markers, directive, depth) is None:
+                    raise DivConversionError(
+                        f"Failed to create fenced div from directive '{line}'.", i
+                    )
 
                 inner, i = self.convert_from(i + 1, depth + 1, parent=fence)
                 # j now points at the closing fence of this div
@@ -285,15 +388,12 @@ class DivConverter:
                     continue
 
                 if isinstance(fence, CodeFence) and depth == 0:
-                    if fence.language == self.language:
-                        # convert any top-level code block with the specified language to a code-cell
-                        fence.directive = "{code-cell}"
-
                     if fence.language == "output":
                         continue  # skip output blocks entirely
 
                 if isinstance(fence, TabFence):
-                    inner = self.convert_tab_item_from(inner, fence)
+                    grouped = directive == "group-tab"
+                    inner = self.convert_tab_item_from(inner, fence, grouped=grouped)
 
                 div = fence(inner)
 
@@ -307,28 +407,75 @@ class DivConverter:
                 i += 1
         return result, i
 
-    def convert_tab_item_from(self, lines: list[str], parent: TabFence):
+    def convert_tab_item_from(
+        self,
+        lines: list[str],
+        parent: TabFence,
+        grouped: bool = False
+    ) -> list[str]:
         """Convert level-3 headings in lines to MyST tab-item directives."""
         i = 0
+        num_items = 0
         result = []
         while i < len(lines):
-            line = lines[i]
-            if line.lstrip().startswith("### "):
+            if lines[i].lstrip().startswith("### "):
                 # Convert to tab-item directive
-                heading = line.split(maxsplit=1)[1]
-                directive = parent.tab_item_directive(heading)
-                fence = Fence(directive, level=parent.level - 1, indent=parent.indent)
+                heading = lines[i].split(maxsplit=1)[1]
+                sync = heading.lower().replace(" ", "-") if grouped else None
+                fence = TabItemFence(
+                    level=parent.level,
+                    indent=parent.indent,
+                    heading=heading,
+                    sync=sync
+                )
                 inner = []
                 i += 1
-                while i < len(lines) and not line.lstrip().startswith("### "):
+                while i < len(lines) and not lines[i].lstrip().startswith("### "):
                     inner.append(lines[i])
                     i += 1
                 div = fence(inner)
                 result += div.lines
+                num_items += 1
             else:
-                result.append(line)
+                result.append(lines[i])
                 i += 1
+        if num_items > 0:
+            # Ensure that the parent tab set is fenced with one more colon than the tab items
+            parent.level += 1
         return result
+
+    def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
+        """Return the appropriate Fence subclass for the given marker and directive.
+
+        Args:
+            markers (str): The fence markers (e.g. ':::' or '```').
+            directive (str): The directive.
+            depth (int): The depth of the fenced div element.
+
+        Returns:
+            Fence: An instance of the appropriate Fence subclass for the given lines.
+        """
+        level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
+        indent = len(markers) - len(markers.lstrip())
+
+        # Code elemnents
+        if markers.lstrip().startswith("```"):
+            # Assume the language is the directive
+            if directive == self.language and depth == 0:
+                return CodeCellFence(level=level, indent=indent, language=directive)
+            return CodeFence(level=level, indent=indent, language=directive)
+
+        # Tabbed elements
+        if directive in {"tab", "group-tab"}:
+            return TabFence(level=level, indent=indent)
+
+        # Admonition elements
+        admonition = self.admonition_map.get(directive)
+        if admonition is not None:
+            return admonition[0](level=level, indent=indent, **admonition[1])
+
+        return None
+
 
 def main():
     """Main function to parse command-line arguments and convert a Markdown file to MyST syntax."""
