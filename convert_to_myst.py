@@ -388,6 +388,63 @@ class DivConverter:
         self.lines: list[str] = lines
         self.instructor: bool = instructor
         self.language: str = language
+        self.indices: list[int] = list(range(len(self.lines)))
+
+    def preprocess(self) -> None:
+        """Preprocess the lines (e.g. expand reference definitions)."""
+        # --- Step 1: Collect all reference definitions ---
+        # Matches: [ref-id]: url  or  [ref-id]: url "title"  or  [ref-id]: url 'title'
+        def_pattern = re.compile(
+            r'^\[([^\]]+)\]:\s+(\S+)(?:\s+(?:"([^"]*)"|\'([^\']*)\'))?'
+        )
+        # TODO: Refs could be its own class for clarity
+        refs: dict[str, tuple[str, str | None, str | None]] = {}
+        skip: set[int] = set()
+
+        i = 0
+        while i < len(self.lines):
+            def_match = def_pattern.match(self.lines[i])
+            if def_match:
+                ref_id = def_match.group(1)
+                url = def_match.group(2)
+                title = def_match.group(3) or def_match.group(4)
+                skip.add(i)  # Skip definition line
+                i += 1
+                options: str | None = None
+                if i < len(self.lines) and self.lines[i].strip().startswith("{"):
+                    # NOTE: This gets repeated in collect_image, could be optimized
+                    options, k, _ = self.collect_bracketed("{", "}", i, 1)
+                    # Add lines from i to k to skip - skips all definition lines
+                    skip = skip.union(range(i, k + 1))
+                refs[ref_id] = (url, title, options)
+                continue
+            i += 1
+
+        # --- Step 2: Expand usages, drop definition lines ---
+        # TODO: separate this out, perhaps to a different method or class
+        ref_pattern = re.compile(r'\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()')
+        def replace_ref(m: re.Match) -> str:
+            text = m.group(1)
+            # group(2) is None for shortcut [text], "" for implicit [text][], or an explicit id
+            ref_id = (m.group(2) or text).lower()
+            ref = refs.get(ref_id)
+            if ref is None:
+                return m.group(0)  # unknown ref — leave unchanged
+
+            # NOTE: MyST doesn't support titles in links, so we drop them here
+            url, _, options = ref
+            suffix = f"{{{options}}}" if options else ""
+            return f"[{text}]({url}){suffix}"
+
+        result = []
+        indices = []
+        for i, line in enumerate(self.lines):
+            if i in skip:
+                continue
+            result.append(ref_pattern.sub(replace_ref, line))
+            indices.append(self.indices[i])
+        self.lines = result
+        self.indices = indices
 
     def convert(self) -> list[str]:
         """Convert all fenced div elements in lines to MyST syntax.
@@ -422,8 +479,11 @@ class DivConverter:
             end_match = re.match(rf"^{self.marker_pattern}\s*$", line)
 
             if end_match is not None:
+                # FIXME: A code block can start and end with ```.
+                # More importantly, code blocks nest in a different way
+                # with the inner blocks not being converted.
                 if depth == 0:
-                    raise DivConversionError(f"Unexpected end fence '{line}'.", i)
+                    raise DivConversionError(f"Unexpected end fence '{line}'.", self.indices[i])
                 # Closing fence of the enclosing div - hand control back to caller
                 return result, i
 
@@ -436,7 +496,7 @@ class DivConverter:
                 fence = self.make_fence(markers, directive, depth)
                 if fence is None:
                     raise DivConversionError(
-                        f"Failed to create fenced div from directive '{line}'.", i
+                        f"Failed to create fenced div from directive '{line}'.", self.indices[i]
                     )
 
                 # Recursively convert lines until the closing fence of the current div is found
@@ -463,6 +523,7 @@ class DivConverter:
 
                 if parent is not None and div.level >= parent.level:
                     # Ensure parent level is greater than child level
+                    # FIXME: only matters if they share marker
                     parent.level = div.level + 1
 
                 result += div.lines
@@ -504,6 +565,20 @@ class DivConverter:
 
         return result, i
 
+    def get_image_option(self, name: str, options: str) -> str | None:
+        """Extract the value of an image option from the options string.
+
+        Args:
+            name (str): The name of the option to extract.
+            options (str): The options string to search.
+        """
+        option_pattern = r"""(?:"([^"]*)"|'([^']*)'|([^\s}}]+))"""
+        option_match = re.search(f"{re.escape(name)}={option_pattern}", options)
+        if option_match is not None:
+            # Return the first non-None group
+            return next(group for group in option_match.groups() if group is not None)
+        return None
+
     def collect_image(self, i: int):
         """Collect image directive from lines starting at index i if present."""
         bang_bracket = "!["
@@ -516,11 +591,11 @@ class DivConverter:
 
         line = self.lines[i]
         if j >= len(line) or line[j] != "(":
-            # FIXME: If this is another set of square brackets, it could be a link to the bottom of the file
-            return None, i
-            # raise DivConversionError(
-                # f"Expected '(' after closing bracket of image caption in line '{line}'.", i
-            # )
+            # NOTE: If the converter has not been preprocessed this could occur due to a reference link
+            # We assume that the converter has been preprocessed and all reference links have been expanded
+            raise DivConversionError(
+                f"Expected '(' after closing bracket of image caption in line '{line}'.", self.indices[i]
+            )
 
         path, i, j = self.collect_bracketed("(", ")", i, j + 1)
 
@@ -558,22 +633,8 @@ class DivConverter:
             i += 1
             j = 0
         raise DivConversionError(
-            f"Unclosed '{open_char}' starting in line {i + 1}: '{self.lines[i]}'.", i
+            f"Unclosed '{open_char}': '{self.lines[i]}'.", self.indices[i]
         )
-
-    def get_image_option(self, name: str, options: str) -> str | None:
-        """Extract the value of an image option from the options string.
-
-        Args:
-            name (str): The name of the option to extract.
-            options (str): The options string to search.
-        """
-        option_pattern = r"""(?:"([^"]*)"|'([^']*)'|([^\s}}]+))"""
-        option_match = re.search(f"{re.escape(name)}={option_pattern}", options)
-        if option_match is not None:
-            # Return the first non-None group
-            return next(group for group in option_match.groups() if group is not None)
-        return None
 
     def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
         """Return the appropriate Fence subclass for the given marker and directive.
@@ -713,6 +774,9 @@ def main():
         lines = file.read().splitlines()
 
     converter = DivConverter(lines, instructor=args.instructor, language=args.language)
+    converter.preprocess()  # TODO: catch exceptions here
+    with open("debug.md", "w") as f:
+        f.write("\n".join(converter.lines))
     try:
         result = converter.convert()
     except DivConversionError as e:
