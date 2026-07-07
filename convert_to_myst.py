@@ -469,36 +469,24 @@ class DivConverter:
                 continue
 
             # If the line matches image pattern, convert it to MyST image directive
-            image_match = re.match(self.image_pattern, line)
-
-            if image_match is not None:
+            # image_match = re.match(self.image_pattern, line)
+            parts, i = self.collect_image(i)
+            if parts is not None:
                 level = 0
                 if parent is not None:
                     level = parent.level - 1
                 if level < 0:
                     level = 0
                     parent.level = 1
-                caption = image_match.group(1)
-                path = image_match.group(2)
-                remainder = image_match.group(3)
-
+                # caption = image_match.group(1)
+                # path = image_match.group(2)
+                # remainder = image_match.group(3)
+                caption, path, options = parts
                 alt: str | None = None
                 width: str | None = None
                 align: str | None = None
-                options: str | None = None
-                if remainder.startswith("{"):
-                    options = remainder
 
-                i += 1
                 if options is not None:
-                    # Add to options until closing brace is found
-                    while not options.endswith("}") and i < len(self.lines):
-                        options += f" {self.lines[i].strip()}"
-                        i += 1
-                    # TODO: match other options like width etc.
-                    # alt_match = re.search(r"""alt=(?:"([^"]*)"|'([^']*)'|([^\s}}]+))""", options)
-                    # if alt_match is not None:
-                        # alt = alt_match.group(1) if alt_match.group(1) is not None else alt_match.group(2)
                     alt = self.get_image_option("alt", options)
                     width = self.get_image_option("width", options)
                     align = self.get_image_option("align", options)
@@ -507,6 +495,7 @@ class DivConverter:
                 figure_fence = FigureFence(path, level=level, alt=alt or caption, width=width, align=align)
                 div = figure_fence([caption])
                 result += div.lines
+                i += 1
                 # TODO: put all of this in another method
                 continue
 
@@ -514,6 +503,63 @@ class DivConverter:
             i += 1
 
         return result, i
+
+    def collect_image(self, i: int):
+        """Collect image directive from lines starting at index i if present."""
+        bang_bracket = "!["
+        first_line = self.lines[i]
+        start_index = first_line.find(bang_bracket)
+        if start_index == -1:
+            return None, i
+
+        caption, i, j = self.collect_bracketed("[", "]", i, start_index + len(bang_bracket))
+
+        line = self.lines[i]
+        if j >= len(line) or line[j] != "(":
+            # FIXME: If this is another set of square brackets, it could be a link to the bottom of the file
+            return None, i
+            # raise DivConversionError(
+                # f"Expected '(' after closing bracket of image caption in line '{line}'.", i
+            # )
+
+        path, i, j = self.collect_bracketed("(", ")", i, j + 1)
+
+        # Assume there is no space between the closing parenthesis and the opening brace for options
+        # Also, assume that the options are on the same line as the closeing parenthesis
+        if j < len(line) and line[j] == "{":
+            options, i, j = self.collect_bracketed("{", "}", i, j + 1)
+        else:
+            options = None
+        # Any remaining characters get discarded
+
+        return (caption, path, options), i
+
+    def collect_bracketed(self, open_char: str, close_char: str, i: int, j: int):
+        """Collect bracketed text from lines starting at index i and character index j."""
+        chars: list[str] = []
+        depth = 1
+        while i < len(self.lines):
+            line = self.lines[i]
+            while j < len(line):
+                char = line[j]
+                if char == open_char:
+                    depth += 1
+                    chars.append(char)
+                elif char == close_char:
+                    depth -= 1
+                    if depth == 0:
+                        return "".join(chars), i, j + 1
+                    chars.append(char)
+                else:
+                    chars.append(char)
+                j += 1
+            # Add space and move to next line
+            chars.append(" ")
+            i += 1
+            j = 0
+        raise DivConversionError(
+            f"Unclosed '{open_char}' starting in line {i + 1}: '{self.lines[i]}'.", i
+        )
 
     def get_image_option(self, name: str, options: str) -> str | None:
         """Extract the value of an image option from the options string.
