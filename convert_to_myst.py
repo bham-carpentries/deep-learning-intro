@@ -313,7 +313,15 @@ class FigureFence(Fence):
     """
     name: str = "figure"
 
-    def __init__(self, path: str, level: int = 0, indent: int = 0, alt: str | None = None):
+    def __init__(
+        self,
+        path: str,
+        level: int = 0,
+        indent: int = 0,
+        alt: str | None = None,
+        width: str | None = None,
+        align: str | None = None
+    ):
         """Initialize a FigureFence with the given lines, marker, and path.
 
         Args:
@@ -324,13 +332,20 @@ class FigureFence(Fence):
         super().__init__(level=level, indent=indent)
         self.path: str = path
         self.alt: str | None = alt
+        self.width: str | None = width
+        self.align: str | None = align
 
     @property
     def options(self) -> list[str]:
         """List of options for the image fence. Currently, there are no options for image fences."""
         options = []
         if self.alt is not None:
-            options.append(f"alt=\"{self.alt}\"")
+            alt = self.alt.replace('"', '\\"')  # Escape double quotes in alt text
+            options.append(f"alt=\"{alt}\"")
+        if self.width is not None:
+            options.append(f"width={self.width}")
+        if self.align is not None:
+            options.append(f"align={self.align}")
         return options
 
     @property
@@ -344,6 +359,7 @@ class DivConverter:
     min_markers: int = 3
     marker_pattern: str = r"\s*(?::{3,}|`{3,})"
     directive_pattern: str = r".+"
+    image_pattern: str = r"!\[(.*?)\]\((.*?)\)\s*(.*)"
     admonition_map: dict[str, tuple[type[AdmonitionFence], dict]] = {
         "questions": (ImportantFence, {"title": "💭 Questions"}),
         "objectives": (ImportantFence, {"title": "🎯 Objectives"}),
@@ -453,7 +469,7 @@ class DivConverter:
                 continue
 
             # If the line matches image pattern, convert it to MyST image directive
-            image_match = re.match(r"!\[(.*?)\]\((.*?)\)\s*(.*)", line)
+            image_match = re.match(self.image_pattern, line)
 
             if image_match is not None:
                 level = 0
@@ -467,6 +483,8 @@ class DivConverter:
                 remainder = image_match.group(3)
 
                 alt: str | None = None
+                width: str | None = None
+                align: str | None = None
                 options: str | None = None
                 if remainder.startswith("{"):
                     options = remainder
@@ -478,12 +496,15 @@ class DivConverter:
                         options += f" {self.lines[i].strip()}"
                         i += 1
                     # TODO: match other options like width etc.
-                    alt_match = re.search(r"""alt=(?:"([^"]*)"|'([^']*)')""", options)
-                    if alt_match is not None:
-                        alt = alt_match.group(1) if alt_match.group(1) is not None else alt_match.group(2)
+                    # alt_match = re.search(r"""alt=(?:"([^"]*)"|'([^']*)'|([^\s}}]+))""", options)
+                    # if alt_match is not None:
+                        # alt = alt_match.group(1) if alt_match.group(1) is not None else alt_match.group(2)
+                    alt = self.get_image_option("alt", options)
+                    width = self.get_image_option("width", options)
+                    align = self.get_image_option("align", options)
 
                 # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
-                figure_fence = FigureFence(path, level=level, alt=alt or caption)
+                figure_fence = FigureFence(path, level=level, alt=alt or caption, width=width, align=align)
                 div = figure_fence([caption])
                 result += div.lines
                 # TODO: put all of this in another method
@@ -493,6 +514,20 @@ class DivConverter:
             i += 1
 
         return result, i
+
+    def get_image_option(self, name: str, options: str) -> str | None:
+        """Extract the value of an image option from the options string.
+
+        Args:
+            name (str): The name of the option to extract.
+            options (str): The options string to search.
+        """
+        option_pattern = r"""(?:"([^"]*)"|'([^']*)'|([^\s}}]+))"""
+        option_match = re.search(f"{re.escape(name)}={option_pattern}", options)
+        if option_match is not None:
+            # Return the first non-None group
+            return next(group for group in option_match.groups() if group is not None)
+        return None
 
     def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
         """Return the appropriate Fence subclass for the given marker and directive.
