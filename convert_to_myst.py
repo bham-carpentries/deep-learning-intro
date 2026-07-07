@@ -357,21 +357,20 @@ class FigureFence(Fence):
 class DivConverter:
     """Convert fenced div elements in The Carpentries Markdown to MyST syntax."""
     min_markers: int = 3
-    marker_pattern: str = r"\s*(?::{3,}|`{3,})"
+    marker_pattern: str = r"\s*:{3,}"
     directive_pattern: str = r".+"
-    image_pattern: str = r"!\[(.*?)\]\((.*?)\)\s*(.*)"
     admonition_map: dict[str, tuple[type[AdmonitionFence], dict]] = {
         "questions": (ImportantFence, {"title": "💭 Questions"}),
         "objectives": (ImportantFence, {"title": "🎯 Objectives"}),
         "keypoints": (ImportantFence, {"title": "🔑 Key Points"}),
         "instructor": (NoteFence, {"title": "✍️ Instructor Note", "dropdown": Dropdown()}),
-        "callout": (AttentionFence, {"title": "⚠️ Callout"}),
+        "callout": (AttentionFence, {"title": "🔔 Callout"}),
         "caution": (DangerFence, {"title": "⚠️ Caution"}),
         "prereq": (NoteFence, {"title": "✅ Prerequisites"}),
         "checklist": (NoteFence, {"title": "📝 Checklist"}),
         "challenge": (TipFence, {"title": "⚡️ Challenge"}),
-        "hint": (HintFence, {"title": "💡 Hint", "dropdown": Dropdown()}),
-        "solution": (HintFence, {"title": "Solution", "dropdown": Dropdown()}),
+        "hint": (HintFence, {"title": "Give me a hint", "dropdown": Dropdown()}),
+        "solution": (HintFence, {"title": "Show me the solution", "dropdown": Dropdown()}),
         "discussion": (TipFence, {"title": "💬 Discussion"}),
         "testimonial": (NoteFence, {"title": "❤️ Testimonial"}),
     }
@@ -493,7 +492,7 @@ class DivConverter:
                 markers = start_match.group(1)
                 directive = start_match.group(2)
 
-                fence = self.make_fence(markers, directive, depth)
+                fence = self.make_fence(markers, directive)
                 if fence is None:
                     raise DivConversionError(
                         f"Failed to create fenced div from directive '{line}'.", self.indices[i]
@@ -513,11 +512,6 @@ class DivConverter:
                     # Skip instructor notes if the flag is not set
                     continue
 
-                if isinstance(fence, CodeFence) and depth == 0:
-                    if fence.language == "output":
-                        # Skip output blocks entirely
-                        continue
-
                 # Create the fenced div element
                 div = fence(inner)
 
@@ -529,8 +523,36 @@ class DivConverter:
                 result += div.lines
                 continue
 
+            # Code
+            code_match = re.match(r"^(\s*`{3,})(?:\s*(\S+))?\s*$", line)
+            if code_match is not None:
+                markers = code_match.group(1)
+                language = code_match.group(2)
+                level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
+                indent = len(markers) - len(markers.lstrip())
+                if language == self.language and depth == 0:
+                    fence = CodeCellFence(level=level, indent=indent, language=language)
+                else:
+                    fence = CodeFence(level=level, indent=indent, language=language)
+                inner = []
+                end_pattern = re.compile(rf"^\s*{markers.strip()}\s*$")
+                i += 1
+                while i < len(self.lines):
+                    line = self.lines[i]
+                    end_match = end_pattern.match(line)
+                    i += 1
+                    if end_match is not None:
+                        break
+                    inner.append(line)
+                if depth == 0 and fence.language == "output":
+                    # Skip output blocks entirely
+                    continue
+                # Create the fenced div element
+                div = fence(inner)
+                result += div.lines
+                continue
+
             # If the line matches image pattern, convert it to MyST image directive
-            # image_match = re.match(self.image_pattern, line)
             parts, i = self.collect_image(i)
             if parts is not None:
                 level = 0
@@ -636,7 +658,7 @@ class DivConverter:
             f"Unclosed '{open_char}': '{self.lines[i]}'.", self.indices[i]
         )
 
-    def make_fence(self, markers: str, directive: str, depth: int) -> Fence | None:
+    def make_fence(self, markers: str, directive: str) -> Fence | None:
         """Return the appropriate Fence subclass for the given marker and directive.
 
         Args:
@@ -651,11 +673,11 @@ class DivConverter:
         indent = len(markers) - len(markers.lstrip())
 
         # Code elemnents
-        if markers.lstrip().startswith("```"):
-            # Assume the language is the directive
-            if directive == self.language and depth == 0:
-                return CodeCellFence(level=level, indent=indent, language=directive)
-            return CodeFence(level=level, indent=indent, language=directive)
+        # if markers.lstrip().startswith("```"):
+        #     # Assume the language is the directive
+        #     if directive == self.language and depth == 0:
+        #         return CodeCellFence(level=level, indent=indent, language=directive)
+        #     return CodeFence(level=level, indent=indent, language=directive)
 
         # Tabbed elements
         if directive in {"tab", "group-tab"}:
