@@ -453,7 +453,7 @@ class DivConverter:
                 continue
 
             # If the line matches image pattern, convert it to MyST image directive
-            image_match = re.match(r"!\[(.*?)\]\((.*?)\)", line)
+            image_match = re.match(r"!\[(.*?)\]\((.*?)\)\s*(.*)", line)
 
             if image_match is not None:
                 level = 0
@@ -463,13 +463,29 @@ class DivConverter:
                     level = 0
                     parent.level = 1
                 caption = image_match.group(1)
-                # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
                 path = image_match.group(2)
-                # TODO: capture the alt text from lines if {alt="..."} is present
-                figure_fence = FigureFence(path, level=level, alt=caption)
+                remainder = image_match.group(3)
+
+                alt: str | None = None
+                options: str | None = None
+                if remainder.startswith("{"):
+                    options = remainder
+
+                i += 1
+                if options is not None:
+                    # Add to options until closing brace is found
+                    while not options.endswith("}") and i < len(self.lines):
+                        options += f" {self.lines[i].strip()}"
+                        i += 1
+                    # TODO: match other options like width etc.
+                    alt_match = re.search(r"""alt=(?:"([^"]*)"|'([^']*)')""", options)
+                    if alt_match is not None:
+                        alt = alt_match.group(1) if alt_match.group(1) is not None else alt_match.group(2)
+
+                # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
+                figure_fence = FigureFence(path, level=level, alt=alt or caption)
                 div = figure_fence([caption])
                 result += div.lines
-                i += 1
                 # TODO: put all of this in another method
                 continue
 
