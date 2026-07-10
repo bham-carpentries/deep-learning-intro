@@ -784,25 +784,26 @@ def convert_from(
 
 def collect_bracketed(lines: list[str], open_char: str, close_char: str, i: int, j: int):
     """Collect bracketed text from lines starting at index i and character index j."""
-    chars: list[str] = []
+    new_lines: list[str] = []
     depth = 1
     while i < len(lines):
         line = lines[i]
+        new_line = ""
         while j < len(line):
             char = line[j]
             if char == open_char:
                 depth += 1
-                chars.append(char)
+                new_line += char
             elif char == close_char:
                 depth -= 1
                 if depth == 0:
-                    return "".join(chars), i, j + 1
-                chars.append(char)
+                    new_lines.append(new_line.strip())
+                    return " ".join(new_lines), i, j + 1
+                new_line += char
             else:
-                chars.append(char)
+                new_line += char
             j += 1
-        # Add space and move to next line
-        chars.append(" ")
+        new_lines.append(new_line.strip())
         i += 1
         j = 0
     return None
