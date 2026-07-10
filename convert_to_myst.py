@@ -37,7 +37,6 @@ import argparse
 import re
 import sys
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from typing import Callable, NamedTuple
 
 import jupytext
