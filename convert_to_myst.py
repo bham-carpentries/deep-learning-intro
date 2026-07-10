@@ -42,10 +42,6 @@ from typing import Callable, NamedTuple
 import jupytext
 
 
-class FenceDirectiveError(Exception):
-    """Exception raised when a fence match directive is unknown."""
-
-
 class DivConversionError(Exception):
     """Exception raised when a div conversion fails.
 
