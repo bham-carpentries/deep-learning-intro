@@ -398,7 +398,8 @@ class MarkedElementHandler(ElementHandler):
         super().__init_subclass__(**kwargs)
         if len(marker) != 1:
             raise ValueError("Marker must be a single character.")
-        cls._pattern = re.compile(rf"^(\s*{marker}{{{cls._min_markers},}})\s*(.+)\s*$")
+        cls._marker = marker
+        cls._pattern = re.compile(rf"^(\s*{cls._marker}{{{cls._min_markers},}})\s*(.+)\s*$")
 
     def match(self, context: ConversionContext, i: int) -> MarkedElementInfo | None:
         """Match the marked element starting at index i in the given context."""
@@ -408,9 +409,10 @@ class MarkedElementHandler(ElementHandler):
         prefix, directive = fence_match.groups()
         # Infer level from number of markers above minimum
         markers = prefix.strip()
-        level = len(markers) - self._min_markers
+        num_markers = len(markers)
+        level = num_markers - self._min_markers
         indent = len(prefix) - len(prefix.lstrip())
-        end_pattern = re.compile(rf"^\s*{re.escape(markers)}\s*$")
+        end_pattern = re.compile(rf"^\s*(?:{self._marker}{{{num_markers},}})\s*$")
         return MarkedElementInfo(end_pattern, directive, level, indent)
 
 
@@ -456,12 +458,12 @@ class FencedDivHandler(MarkedElementHandler, marker=":"):
 
         if not self.instructor and info.directive == "instructor":
             # Skip instructor notes if the flag is not set
-            return [], i
+            return [], i + 1
 
         if context.parent is not None and fence.level >= context.parent.level:
             context.parent.level = fence.level + 1
 
-        return fence(inner), i
+        return fence(inner), i + 1
 
     def make_fence(self, info: MarkedElementInfo) -> Fence | None:
         """Return the appropriate Fence subclass for the given marker and directive.
@@ -521,9 +523,12 @@ class TabItemHandler(ElementHandler):
         inner_context = context.child(fence)
 
         def inner_callback(ctx: ConversionContext, j: int) -> bool:
-            return self.is_level_3_heading(context.lines[j + 1]) or callback(ctx, j)
+            return self.is_level_3_heading(context.lines[j]) or callback(ctx, j)
 
         inner_lines, i = convert_from(inner_context, i + 1, callback=inner_callback)
+
+        # Callback exits when the next line is a level-3 heading so we need to append final line
+        # inner_lines.append(context.lines[i])
 
         if context.parent.level <= fence.level:
             # Ensure parent level is greater than child level
@@ -764,7 +769,7 @@ def convert_from(
     while i < len(context.lines):
         if callback is not None and callback(context, i):
             # Hand back to caller
-            return result, i + 1
+            return result, i
         for handler in context.handlers:
             lines, j = handler.convert(context, i, callback=callback)
             result += lines
