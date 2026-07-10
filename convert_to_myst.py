@@ -645,7 +645,7 @@ class ImageHandler(ElementHandler):
             options (str): The options string to search.
         """
         option_pattern = r"""(?:"([^"]*)"|'([^']*)'|([^\s}}]+))"""
-        option_match = re.search(f"{re.escape(name)}={option_pattern}", options)
+        option_match = re.search(rf"{re.escape(name)}\s*=\s*{option_pattern}", options)
         if option_match is not None:
             # Return the first non-None group
             return next(group for group in option_match.groups() if group is not None)
