@@ -775,6 +775,7 @@ def convert_from(
             # If loop is not broken, no handler matched
             result.append(line)
             i += 1
+    # TODO: raise an error if there are unclosed fences
     return result, i
 
 
