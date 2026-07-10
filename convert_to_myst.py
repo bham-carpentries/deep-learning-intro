@@ -37,7 +37,8 @@ import argparse
 import re
 import sys
 from abc import ABC, abstractmethod
-from typing import NamedTuple
+from dataclasses import dataclass
+from typing import Callable, NamedTuple
 
 import jupytext
 
@@ -61,12 +62,6 @@ class DivConversionError(Exception):
         """
         self.index = index
         super().__init__(msg)
-
-
-class FencedDiv(NamedTuple):
-    """A fenced div element."""
-    lines: list[str]
-    level: int
 
 
 class Dropdown(NamedTuple):
@@ -97,6 +92,8 @@ class Fence(ABC):
                 to use for the fence.
             indent (int): The number of spaces to indent the fence.
         """
+        if level < 0:
+            raise ValueError("Level must be a non-negative integer.")
         self.level = level
         self.indent = indent
 
@@ -121,15 +118,15 @@ class Fence(ABC):
             parts.append(self.text)
         return " ".join(parts)
 
-    def __call__(self, lines: list[str]) -> FencedDiv:
+    def __call__(self, lines: list[str]) -> list[str]:
         """Wrap the lines as a fenced div.
 
         Returns:
-            FencedDiv: The lines converted to MyST syntax.
+            list[str]: The lines converted to MyST syntax.
         """
         markers = self.mark()
         result = [f"{markers}{self.direct()}"] + lines + [markers]
-        return FencedDiv(lines=result, level=self.level)
+        return result
 
 
 class AdmonitionFence(Fence):
@@ -243,15 +240,17 @@ class TabFence(Fence):
     """A tab set fence."""
     name = "tab-set"
 
-    def __init__(self, level: int = 0, indent: int = 0):
+    def __init__(self, level: int = 0, indent: int = 0, grouped: bool = False):
         """Initialize a TabFence with the given lines and marker.
 
         Args:
             level (int): The level of the tab fence, used to determine the number of
                 markers to use for the fence.
             indent (int): The number of spaces to indent the div fences.
+            grouped (bool): Whether the tab set is grouped.
         """
         super().__init__(level=level, indent=indent)
+        self.grouped: bool = grouped
 
     @property
     def options(self) -> list[str]:
@@ -354,11 +353,70 @@ class FigureFence(Fence):
         return self.path
 
 
-class DivConverter:
-    """Convert fenced div elements in The Carpentries Markdown to MyST syntax."""
-    min_markers: int = 3
-    marker_pattern: str = r"\s*:{3,}"
-    directive_pattern: str = r".+"
+class ConversionContext(NamedTuple):
+    """Div conversion context."""
+    lines: list[str]
+    indices: list[int]
+    handlers: list[ElementHandler]
+    depth: int = 0
+    parent: Fence | None = None
+
+    def child(self, parent: Fence) -> ConversionContext:
+        """Return a new child ConversionContext for an element with the given parent."""
+        return ConversionContext(
+            lines=self.lines,
+            indices=self.indices,
+            handlers=self.handlers,
+            depth=self.depth + 1,
+            parent=parent
+        )
+
+
+class ElementHandler(ABC):
+    """Element handler."""
+    @abstractmethod
+    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None) -> tuple[list[str], int]:
+        """Convert the element starting at index i in the given context.
+
+        Returns:
+            tuple[list[str], int]: The converted lines and the index of the next line to process.
+        """
+
+
+class MarkedElementInfo(NamedTuple):
+    """Information about a marked element."""
+    end_pattern: re.Pattern
+    directive: str
+    level: int
+    indent: int
+
+
+class MarkedElementHandler(ElementHandler):
+    """Marked element handler."""
+    _min_markers: int = 3
+
+    def __init_subclass__(cls, marker: str, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if len(marker) != 1:
+            raise ValueError("Marker must be a single character.")
+        cls._pattern = re.compile(rf"^(\s*{marker}{{{cls._min_markers},}})\s*(.+)\s*$")
+
+    def match(self, context: ConversionContext, i: int) -> MarkedElementInfo | None:
+        """Match the marked element starting at index i in the given context."""
+        fence_match = self._pattern.match(context.lines[i])
+        if fence_match is None:
+            return None
+        prefix, directive = fence_match.groups()
+        # Infer level from number of markers above minimum
+        markers = prefix.strip()
+        level = len(markers) - self._min_markers
+        indent = len(prefix) - len(prefix.lstrip())
+        end_pattern = re.compile(rf"^\s*{re.escape(markers)}\s*$")
+        return MarkedElementInfo(end_pattern, directive, level, indent)
+
+
+class FencedDivHandler(MarkedElementHandler, marker=":"):
+    """Fenced div handler (includes instructor options)."""
     admonition_map: dict[str, tuple[type[AdmonitionFence], dict]] = {
         "questions": (ImportantFence, {"title": "💭 Questions"}),
         "objectives": (ImportantFence, {"title": "🎯 Objectives"}),
@@ -375,219 +433,208 @@ class DivConverter:
         "testimonial": (NoteFence, {"title": "❤️ Testimonial"}),
     }
 
-    def __init__(self, lines: list[str], instructor: bool = False, language: str = "python"):
-        """Initialize a DivConverter with the given lines.
+    def __init__(self, instructor: bool = False):
+        self.instructor = instructor
+
+    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+        """Convert the fenced div element starting at index i in the given context.
+
+        Returns:
+            tuple[list[str] | None, int]: The converted lines and the index of the next line to process.
+        """
+        info = self.match(context, i)
+        if info is None:
+            return [], i
+
+        fence = self.make_fence(info)
+        if fence is None:
+            return [], i
+
+        def inner_callback(ctx: ConversionContext, j: int) -> bool:
+            return info.end_pattern.match(ctx.lines[j]) is not None
+
+        inner, i = convert_from(context.child(fence), i + 1, callback=inner_callback)
+
+        if not self.instructor and info.directive == "instructor":
+            # Skip instructor notes if the flag is not set
+            return [], i
+
+        if context.parent is not None and fence.level >= context.parent.level:
+            context.parent.level = fence.level + 1
+
+        return fence(inner), i
+
+    def make_fence(self, info: MarkedElementInfo) -> Fence | None:
+        """Return the appropriate Fence subclass for the given marker and directive.
 
         Args:
-            lines (list[str]): The lines comprising the fenced div elements.
-            instructor (bool): Whether to include instructor notes in the output.
-            language (str): The language of top-level code blocks to convert to executable
-                code-cells.
+            markers (str): The Carpentries fence markers (e.g. ':::').
+            directive (str): The Carpentries fence directive.
         """
-        self.lines: list[str] = lines
-        self.instructor: bool = instructor
-        self.language: str = language
-        self.indices: list[int] = list(range(len(self.lines)))
+        # Tabbed elements
+        if info.directive in {"tab", "group-tab"}:
+            # Increment the level for tab set to ensure tab items are nested under the tab set
+            return TabFence(level=info.level, indent=info.indent, grouped=info.directive == "group-tab")
 
-    def preprocess(self) -> None:
-        """Preprocess the lines (e.g. expand reference definitions)."""
-        # --- Step 1: Collect all reference definitions ---
-        # Matches: [ref-id]: url  or  [ref-id]: url "title"  or  [ref-id]: url 'title'
-        def_pattern = re.compile(
-            r'^\[([^\]]+)\]:\s+(\S+)(?:\s+(?:"([^"]*)"|\'([^\']*)\'))?'
-        )
-        # TODO: Refs could be its own class for clarity
-        refs: dict[str, tuple[str, str | None, str | None]] = {}
-        skip: set[int] = set()
+        # Admonition elements
+        admonition = self.admonition_map.get(info.directive)
+        if admonition is not None:
+            return admonition[0](level=info.level, indent=info.indent, **admonition[1])
 
-        i = 0
-        while i < len(self.lines):
-            def_match = def_pattern.match(self.lines[i])
-            if def_match:
-                ref_id = def_match.group(1)
-                url = def_match.group(2)
-                title = def_match.group(3) or def_match.group(4)
-                skip.add(i)  # Skip definition line
-                i += 1
-                options: str | None = None
-                if i < len(self.lines) and self.lines[i].strip().startswith("{"):
-                    # NOTE: This gets repeated in collect_image, could be optimized
-                    options, k, _ = self.collect_bracketed("{", "}", i, 1)
-                    # Add lines from i to k to skip - skips all definition lines
-                    skip = skip.union(range(i, k + 1))
-                refs[ref_id] = (url, title, options)
-                continue
-            i += 1
+        return None
 
-        # --- Step 2: Expand usages, drop definition lines ---
-        # TODO: separate this out, perhaps to a different method or class
-        ref_pattern = re.compile(r'\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()')
-        def replace_ref(m: re.Match) -> str:
-            text = m.group(1)
-            # group(2) is None for shortcut [text], "" for implicit [text][], or an explicit id
-            ref_id = (m.group(2) or text).lower()
-            ref = refs.get(ref_id)
-            if ref is None:
-                return m.group(0)  # unknown ref — leave unchanged
 
-            # NOTE: MyST doesn't support titles in links, so we drop them here
-            url, _, options = ref
-            suffix = f"{{{options}}}" if options else ""
-            return f"[{text}]({url}){suffix}"
+class TabItemHandler(ElementHandler):
+    """Tab item handler."""
+    def convert(
+        self,
+        context: ConversionContext,
+        i: int,
+        callback: Callable[[ConversionContext, int], bool] | None = None
+    ) -> tuple[list[str], int]:
+        """Convert level-3 headings in lines to MyST tab-item directives.
 
-        result = []
-        indices = []
-        for i, line in enumerate(self.lines):
-            if i in skip:
-                continue
-            result.append(ref_pattern.sub(replace_ref, line))
-            indices.append(self.indices[i])
-        self.lines = result
-        self.indices = indices
-
-    def convert(self) -> list[str]:
-        """Convert all fenced div elements in lines to MyST syntax.
+        Args:
+            lines (list[str]): The lines to convert.
+            parent (TabFence): The parent tab fence.
+            grouped (bool): Whether the tab items are grouped (i.e. have a sync attribute).
 
         Returns:
             list[str]: The lines converted to MyST syntax.
         """
-        result, _ = self.convert_from(0)
-        return result
+        if context.parent is None or not isinstance(context.parent, TabFence):
+            # Only applies to lines under a tab fence (handled by FencedDivHandler)
+            return [], i
 
-    def convert_from(
-        self,
-        i: int,
-        depth: int = 0,
-        parent: Fence | None = None
-    ) -> tuple[list[str], int]:
-        """Process lines from index i, returning (result, next_i, level).
+        if not self.is_level_3_heading(context.lines[i]):
+            return [], i
 
-        Stops and returns when a closing fence is encountered (so the caller
-        can collect it as the closing line of its own div), or at end of input.
+        heading = context.lines[i].split(maxsplit=1)[1]
+        sync = heading.lower().replace(" ", "-") if context.parent.grouped else None
 
-        Keeps track of the depth of nested divs.
+        fence = TabItemFence(
+            level=max(0, context.parent.level - 1),
+            indent=context.parent.indent,
+            heading=heading,
+            sync=sync
+        )
 
-        Raises:
-            DivConversionError: If a div conversion fails, with the index of the line
-                where the error occurred.
+        inner_context = context.child(fence)
+
+        def inner_callback(ctx: ConversionContext, j: int) -> bool:
+            return self.is_level_3_heading(context.lines[j + 1]) or callback(ctx, j)
+
+        inner_lines, i = convert_from(inner_context, i + 1, callback=inner_callback)
+
+        if context.parent.level <= fence.level:
+            # Ensure parent level is greater than child level
+            context.parent.level = fence.level + 1
+
+        return fence(inner_lines), i
+
+    def is_level_3_heading(self, line: str) -> bool:
+        """Return True if the line is a level-3 heading."""
+        return line.lstrip().startswith("### ")
+
+
+class CodeBlockHandler(MarkedElementHandler, marker="`"):
+    """Code block handler (includes language options)."""
+
+    def __init__(self, language: str | None = None):
+            self.language = language
+
+    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+        """Convert the code block starting at index i in the given context.
+
+        Returns:
+            tuple[list[str], int]: The converted lines and the index of the next line to process.
         """
-        result = []
+        info = self.match(context, i)
+        if info is None:
+            return [], i
 
-        while i < len(self.lines):
-            line = self.lines[i]
-            end_match = re.match(rf"^{self.marker_pattern}\s*$", line)
+        if info.directive == self.language and context.depth == 0:
+            fence = CodeCellFence(level=info.level, indent=info.indent, language=info.directive)
+        else:
+            fence = CodeFence(level=info.level, indent=info.indent, language=info.directive)
 
-            if end_match is not None:
-                # FIXME: A code block can start and end with ```.
-                # More importantly, code blocks nest in a different way
-                # with the inner blocks not being converted.
-                if depth == 0:
-                    raise DivConversionError(f"Unexpected end fence '{line}'.", self.indices[i])
-                # Closing fence of the enclosing div - hand control back to caller
-                return result, i
+        inner = []
 
-            start_match = re.match(rf"^({self.marker_pattern})\s*({self.directive_pattern})\s*$", line)
-
-            if start_match is not None:
-                markers = start_match.group(1)
-                directive = start_match.group(2)
-
-                fence = self.make_fence(markers, directive)
-                if fence is None:
-                    raise DivConversionError(
-                        f"Failed to create fenced div from directive '{line}'.", self.indices[i]
-                    )
-
-                # Recursively convert lines until the closing fence of the current div is found
-                inner, i = self.convert_from(i + 1, depth + 1, parent=fence)
-
-                if isinstance(fence, TabFence):
-                    # Convert tab items under set of tabs to MyST tab-item directives
-                    grouped = directive == "group-tab"
-                    inner = self.convert_tab_item_from(inner, fence, grouped=grouped)
-
-                i += 1  # Move past the closing fence for the next iteration of the loop
-
-                if not self.instructor and directive == "instructor":
-                    # Skip instructor notes if the flag is not set
-                    continue
-
-                # Create the fenced div element
-                div = fence(inner)
-
-                if parent is not None and div.level >= parent.level:
-                    # Ensure parent level is greater than child level
-                    # FIXME: only matters if they share marker
-                    parent.level = div.level + 1
-
-                result += div.lines
-                continue
-
-            # Code
-            code_match = re.match(r"^(\s*`{3,})(?:\s*(\S+))?\s*$", line)
-            if code_match is not None:
-                markers = code_match.group(1)
-                language = code_match.group(2)
-                level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
-                indent = len(markers) - len(markers.lstrip())
-                if language == self.language and depth == 0:
-                    fence = CodeCellFence(level=level, indent=indent, language=language)
-                else:
-                    fence = CodeFence(level=level, indent=indent, language=language)
-                inner = []
-                end_pattern = re.compile(rf"^\s*{markers.strip()}\s*$")
-                i += 1
-                while i < len(self.lines):
-                    line = self.lines[i]
-                    end_match = end_pattern.match(line)
-                    i += 1
-                    if end_match is not None:
-                        break
-                    inner.append(line)
-                if depth == 0 and fence.language == "output":
-                    # Skip output blocks entirely
-                    continue
-                # Create the fenced div element
-                div = fence(inner)
-                result += div.lines
-                continue
-
-            # If the line matches image pattern, convert it to MyST image directive
-            parts, i = self.collect_image(i)
-            if parts is not None:
-                level = 0
-                if parent is not None:
-                    level = parent.level - 1
-                if level < 0:
-                    level = 0
-                    parent.level = 1
-                # caption = image_match.group(1)
-                # path = image_match.group(2)
-                # remainder = image_match.group(3)
-                caption, path, options = parts
-                alt: str | None = None
-                width: str | None = None
-                align: str | None = None
-
-                if options is not None:
-                    alt = self.get_image_option("alt", options)
-                    width = self.get_image_option("width", options)
-                    align = self.get_image_option("align", options)
-
-                # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
-                figure_fence = FigureFence(path, level=level, alt=alt or caption, width=width, align=align)
-                div = figure_fence([caption])
-                result += div.lines
-                i += 1
-                # TODO: put all of this in another method
-                continue
-
-            result.append(line)
+        i += 1
+        while i < len(context.lines):
+            line = context.lines[i]
+            end_match = info.end_pattern.match(line)
             i += 1
+            if end_match is not None:
+                break
+            inner.append(line)
 
-        return result, i
+        if context.depth == 0 and fence.language == "output":
+            # Skip output blocks entirely at top-level
+            return [], i
 
-    def get_image_option(self, name: str, options: str) -> str | None:
+        return fence(inner), i
+
+
+class ImageHandler(ElementHandler):
+    """Image handler."""
+    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+        parts, i = self._collect_image(context, i)
+        if parts is None:
+            return [], i
+
+        level = 0
+        if context.parent is not None:
+            level = max(0, context.parent.level - 1)
+
+        caption, path, options = parts
+        alt: str | None = None
+        width: str | None = None
+        align: str | None = None
+
+        if options is not None:
+            alt = self._get_image_option("alt", options)
+            width = self._get_image_option("width", options)
+            align = self._get_image_option("align", options)
+
+        # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
+        fence = FigureFence(path, level=level, alt=alt or caption, width=width, align=align)
+        if context.parent is not None and fence.level >= context.parent.level:
+            # Ensure parent level is greater than child level
+            context.parent.level = fence.level + 1
+        return fence([caption]), i + 1
+
+    def _collect_image(self, context: ConversionContext, i: int):
+        """Collect image directive from lines starting at index i if present."""
+        bang_bracket = "!["
+        first_line = context.lines[i]
+        start_index = first_line.find(bang_bracket)
+        if start_index == -1:
+            return None, i
+
+        caption, i, j = collect_bracketed(context.lines, "[", "]", i, start_index + len(bang_bracket))
+
+        line = context.lines[i]
+        if j >= len(line) or line[j] != "(":
+            # NOTE: If the converter has not been preprocessed this could occur due to a reference link
+            # We assume that the converter has been preprocessed and all reference links have been expanded
+            raise DivConversionError(
+                f"Expected '(' after closing bracket of image caption in line '{line}'.", context.indices[i]
+            )
+
+        path, i, j = collect_bracketed(context.lines, "(", ")", i, j + 1)
+
+        # Assume there is no space between the closing parenthesis and the opening brace for options
+        # Also, assume that the options are on the same line as the closeing parenthesis
+        if j < len(line) and line[j] == "{":
+            options, i, j = collect_bracketed(context.lines, "{", "}", i, j + 1)
+        else:
+            options = None
+        # Any remaining characters get discarded
+
+        return (caption, path, options), i
+
+    def _get_image_option(self, name: str, options: str) -> str | None:
         """Extract the value of an image option from the options string.
 
         Args:
@@ -601,149 +648,161 @@ class DivConverter:
             return next(group for group in option_match.groups() if group is not None)
         return None
 
-    def collect_image(self, i: int):
-        """Collect image directive from lines starting at index i if present."""
-        bang_bracket = "!["
-        first_line = self.lines[i]
-        start_index = first_line.find(bang_bracket)
-        if start_index == -1:
-            return None, i
 
-        caption, i, j = self.collect_bracketed("[", "]", i, start_index + len(bang_bracket))
-
-        line = self.lines[i]
-        if j >= len(line) or line[j] != "(":
-            # NOTE: If the converter has not been preprocessed this could occur due to a reference link
-            # We assume that the converter has been preprocessed and all reference links have been expanded
-            raise DivConversionError(
-                f"Expected '(' after closing bracket of image caption in line '{line}'.", self.indices[i]
-            )
-
-        path, i, j = self.collect_bracketed("(", ")", i, j + 1)
-
-        # Assume there is no space between the closing parenthesis and the opening brace for options
-        # Also, assume that the options are on the same line as the closeing parenthesis
-        if j < len(line) and line[j] == "{":
-            options, i, j = self.collect_bracketed("{", "}", i, j + 1)
-        else:
-            options = None
-        # Any remaining characters get discarded
-
-        return (caption, path, options), i
-
-    def collect_bracketed(self, open_char: str, close_char: str, i: int, j: int):
-        """Collect bracketed text from lines starting at index i and character index j."""
-        chars: list[str] = []
-        depth = 1
-        while i < len(self.lines):
-            line = self.lines[i]
-            while j < len(line):
-                char = line[j]
-                if char == open_char:
-                    depth += 1
-                    chars.append(char)
-                elif char == close_char:
-                    depth -= 1
-                    if depth == 0:
-                        return "".join(chars), i, j + 1
-                    chars.append(char)
-                else:
-                    chars.append(char)
-                j += 1
-            # Add space and move to next line
-            chars.append(" ")
-            i += 1
-            j = 0
-        raise DivConversionError(
-            f"Unclosed '{open_char}': '{self.lines[i]}'.", self.indices[i]
-        )
-
-    def make_fence(self, markers: str, directive: str) -> Fence | None:
-        """Return the appropriate Fence subclass for the given marker and directive.
-
-        Args:
-            markers (str): The Carpentries fence markers (e.g. ':::' or '```').
-            directive (str): The Carpentries fence directive.
-            depth (int): The depth of the fenced div element.
+class Preprocessor(ABC):
+    """Preprocessor"""
+    @abstractmethod
+    def process(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+        """Preprocess the lines and indices.
 
         Returns:
-            Fence or None: An instance of the appropriate Fence subclass for the given lines.
+            tuple[list[str], list[int]]: The preprocessed lines and indices.
         """
-        level = len(markers.strip()) - self.min_markers  # infer level from number of markers above minimum
-        indent = len(markers) - len(markers.lstrip())
 
-        # Code elemnents
-        # if markers.lstrip().startswith("```"):
-        #     # Assume the language is the directive
-        #     if directive == self.language and depth == 0:
-        #         return CodeCellFence(level=level, indent=indent, language=directive)
-        #     return CodeFence(level=level, indent=indent, language=directive)
 
-        # Tabbed elements
-        if directive in {"tab", "group-tab"}:
-            return TabFence(level=level, indent=indent)
+class ReferenceExpander(Preprocessor):
+    """Expand reference definitions in the lines."""
+    def_pattern = re.compile(
+        r'^\[([^\]]+)\]:\s+(\S+)(?:\s+(?:"([^"]*)"|\'([^\']*)\'))?'
+    )
+    ref_pattern = re.compile(r'\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()')
 
-        # Admonition elements
-        admonition = self.admonition_map.get(directive)
-        if admonition is not None:
-            return admonition[0](level=level, indent=indent, **admonition[1])
+    def __init__(self):
+        self.refs: dict[str, tuple[str, str | None, str | None]] = {}
+        self.skip: set[int] = set()
 
-        return None
-
-    def convert_tab_item_from(
-        self,
-        lines: list[str],
-        parent: TabFence,
-        grouped: bool = False
-    ) -> list[str]:
-        """Convert level-3 headings in lines to MyST tab-item directives.
-
-        Args:
-            lines (list[str]): The lines to convert.
-            parent (TabFence): The parent tab fence.
-            grouped (bool): Whether the tab items are grouped (i.e. have a sync attribute).
+    def process(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+        """Expand reference definitions in the lines.
 
         Returns:
-            list[str]: The lines converted to MyST syntax.
+            tuple[list[str], list[int]]: The preprocessed lines and indices.
         """
-        level_3_heading = "### "
+        # --- Step 1: Collect all reference definitions ---
+        self.collect_definitions(lines)
+
+        # --- Step 2: Expand usages, drop definition lines ---
+        return self.expand_references(lines, indices)
+
+
+    def collect_definitions(self, lines: list[str]):
+        """Collect reference definitions from the lines."""
+        # Matches: [ref-id]: url  or  [ref-id]: url "title"  or  [ref-id]: url 'title'
+        refs: dict[str, tuple[str, str | None, str | None]] = {}
+        skip: set[int] = set()
+
         i = 0
-        num_items = 0
-        result = []
-
         while i < len(lines):
-            if lines[i].lstrip().startswith(level_3_heading):
-                # Convert to tab-item fence
-                heading = lines[i].split(maxsplit=1)[1]
-                sync = heading.lower().replace(" ", "-") if grouped else None
-                fence = TabItemFence(
-                    level=parent.level,
-                    indent=parent.indent,
-                    heading=heading,
-                    sync=sync
-                )
-
-                # Collect all lines until the next level-3 heading or end of input
-                inner = []
+            def_match = self.def_pattern.match(lines[i])
+            if def_match:
+                ref_id = def_match.group(1)
+                url = def_match.group(2)
+                title = def_match.group(3) or def_match.group(4)
+                skip.add(i)  # Skip definition line
                 i += 1
-                while i < len(lines) and not lines[i].lstrip().startswith(level_3_heading):
-                    inner.append(lines[i])
-                    i += 1
+                options: str | None = None
+                if i < len(lines) and lines[i].strip().startswith("{"):
+                    # NOTE: This gets repeated in collect_image, could be optimized
+                    options, k, _ = collect_bracketed(lines, "{", "}", i, 1)
+                    # Add lines from i to k to skip - skips all definition lines
+                    skip = skip.union(range(i, k + 1))
+                refs[ref_id] = (url, title, options)
+                continue
+            i += 1
+        self.refs = refs
+        self.skip = skip
 
-                # Create the fenced div for the tab item and add it to the result
-                div = fence(inner)
-                result += div.lines
-                num_items += 1
+    def expand_references(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+        """Expand reference usages in the lines, dropping definition lines."""
+        new_lines = []
+        new_indices = []
+        for i, line in enumerate(lines):
+            if i in self.skip:
+                continue
+            new_lines.append(self.ref_pattern.sub(self.replace_ref, line))
+            new_indices.append(indices[i])
+        return new_lines, new_indices
+
+    def replace_ref(self, m: re.Match) -> str:
+        """Replace a reference to a definition with its expanded form."""
+        text = m.group(1)
+        # group(2) is None for shortcut [text], "" for implicit [text][], or an explicit id
+        ref_id = (m.group(2) or text).lower()
+        ref = self.refs.get(ref_id)
+        if ref is None:
+            return m.group(0)  # unknown ref — leave unchanged
+
+        # NOTE: MyST doesn't support titles in links, so we drop them here
+        url, _, options = ref
+        suffix = f"{{{options}}}" if options else ""
+        return f"[{text}]({url}){suffix}"
+
+
+def convert(
+    lines: list[str],
+    handlers: list[ElementHandler],
+    preprocessors: list[Preprocessor] | None = None
+) -> tuple[list[str], int]:
+    """Convert the given lines using the given handlers and preprocessors."""
+    preprocessors = preprocessors or []
+    indices = list(range(len(lines)))
+    for preprocessor in preprocessors:
+        lines, indices = preprocessor.process(lines, indices)
+    context = ConversionContext(
+        lines=lines,
+        indices=indices,
+        handlers=handlers,
+    )
+    return convert_from(context, 0)
+
+
+def convert_from(
+    context: ConversionContext,
+    i: int,
+    callback: Callable[[ConversionContext, int], bool] | None = None
+) -> tuple[list[str], int]:
+    """Convert from index i in the given context."""
+    result = []
+    while i < len(context.lines):
+        if callback is not None and callback(context, i):
+            # Hand back to caller
+            return result, i + 1
+        for handler in context.handlers:
+            lines, j = handler.convert(context, i, callback=callback)
+            result += lines
+            if j > i:
+                i = j
+                break
+        else:
+            # If loop is not broken, no handler matched
+            result.append(context.lines[i])
+            i += 1
+    return result, i
+
+
+def collect_bracketed(lines: list[str], open_char: str, close_char: str, i: int, j: int):
+    """Collect bracketed text from lines starting at index i and character index j."""
+    chars: list[str] = []
+    depth = 1
+    while i < len(lines):
+        line = lines[i]
+        while j < len(line):
+            char = line[j]
+            if char == open_char:
+                depth += 1
+                chars.append(char)
+            elif char == close_char:
+                depth -= 1
+                if depth == 0:
+                    return "".join(chars), i, j + 1
+                chars.append(char)
             else:
-                result.append(lines[i])
-                i += 1
-
-        if num_items > 0:
-            # Ensure that the parent tab set is fenced with one more marker than the tab items
-            parent.level += 1
-
-        return result
-
+                chars.append(char)
+            j += 1
+        # Add space and move to next line
+        chars.append(" ")
+        i += 1
+        j = 0
+    return None
 
 def main():
     """Main function to parse command-line arguments and convert a Markdown file to MyST syntax."""
@@ -795,12 +854,15 @@ def main():
     with open(args.input, "r", encoding="utf-8") as file:
         lines = file.read().splitlines()
 
-    converter = DivConverter(lines, instructor=args.instructor, language=args.language)
-    converter.preprocess()  # TODO: catch exceptions here
-    with open("debug.md", "w") as f:
-        f.write("\n".join(converter.lines))
+    preprocessors = [ReferenceExpander()]
+    handlers = [
+        FencedDivHandler(instructor=args.instructor),
+        TabItemHandler(),
+        CodeBlockHandler(language=args.language),
+        ImageHandler(),
+    ]
     try:
-        result = converter.convert()
+        result, _ = convert(lines, handlers=handlers, preprocessors=preprocessors)
     except DivConversionError as e:
         print(f"Error converting line {e.index + 1} of {args.input}: {e}")
         sys.exit(1)
