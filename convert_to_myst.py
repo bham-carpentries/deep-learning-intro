@@ -359,22 +359,24 @@ class ConversionContext(NamedTuple):
     handlers: list[ElementHandler]
     depth: int = 0
     parent: Fence | None = None
+    callback: Callable[[str], int] | None = None
 
-    def child(self, parent: Fence) -> ConversionContext:
+    def child(self, parent: Fence, callback: Callable[[str], int] | None = None) -> ConversionContext:
         """Return a new child ConversionContext for an element with the given parent."""
         return ConversionContext(
             lines=self.lines,
             indices=self.indices,
             handlers=self.handlers,
             depth=self.depth + 1,
-            parent=parent
+            parent=parent,
+            callback=callback
         )
 
 
 class ElementHandler(ABC):
     """Element handler."""
     @abstractmethod
-    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None) -> tuple[list[str], int]:
+    def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         """Convert the element starting at index i in the given context.
 
         Returns:
@@ -437,7 +439,7 @@ class FencedDivHandler(MarkedElementHandler, marker=":"):
     def __init__(self, instructor: bool = False):
         self.instructor = instructor
 
-    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+    def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         """Convert the fenced div element starting at index i in the given context.
 
         Returns:
@@ -451,10 +453,10 @@ class FencedDivHandler(MarkedElementHandler, marker=":"):
         if fence is None:
             return [], i
 
-        def inner_callback(ctx: ConversionContext, j: int) -> bool:
-            return info.end_pattern.match(ctx.lines[j]) is not None
+        def inner_callback(line: str) -> bool:
+            return info.end_pattern.match(line) is not None
 
-        inner, i = convert_from(context.child(fence), i + 1, callback=inner_callback)
+        inner, i = convert_from(context.child(fence, callback=inner_callback), i + 1)
 
         if not self.instructor and info.directive == "instructor":
             # Skip instructor notes if the flag is not set
@@ -491,7 +493,6 @@ class TabItemHandler(ElementHandler):
         self,
         context: ConversionContext,
         i: int,
-        callback: Callable[[ConversionContext, int], bool] | None = None
     ) -> tuple[list[str], int]:
         """Convert level-3 headings in lines to MyST tab-item directives.
 
@@ -520,12 +521,10 @@ class TabItemHandler(ElementHandler):
             sync=sync
         )
 
-        inner_context = context.child(fence)
+        def inner_callback(line: str) -> bool:
+            return self.is_level_3_heading(line) or context.callback(line)
 
-        def inner_callback(ctx: ConversionContext, j: int) -> bool:
-            return self.is_level_3_heading(context.lines[j]) or callback(ctx, j)
-
-        inner_lines, i = convert_from(inner_context, i + 1, callback=inner_callback)
+        inner_lines, i = convert_from(context.child(fence, callback=inner_callback), i + 1)
 
         # Callback exits when the next line is a level-3 heading so we need to append final line
         # inner_lines.append(context.lines[i])
@@ -547,7 +546,7 @@ class CodeBlockHandler(MarkedElementHandler, marker="`"):
     def __init__(self, language: str | None = None):
             self.language = language
 
-    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+    def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         """Convert the code block starting at index i in the given context.
 
         Returns:
@@ -582,7 +581,7 @@ class CodeBlockHandler(MarkedElementHandler, marker="`"):
 
 class ImageHandler(ElementHandler):
     """Image handler."""
-    def convert(self, context: ConversionContext, i: int, callback: Callable[[ConversionContext, int], bool] | None = None) -> tuple[list[str], int]:
+    def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         parts, i = self._collect_image(context, i)
         if parts is None:
             return [], i
@@ -762,23 +761,23 @@ def convert(
 def convert_from(
     context: ConversionContext,
     i: int,
-    callback: Callable[[ConversionContext, int], bool] | None = None
 ) -> tuple[list[str], int]:
     """Convert from index i in the given context."""
     result = []
     while i < len(context.lines):
-        if callback is not None and callback(context, i):
+        line = context.lines[i]
+        if context.callback is not None and context.callback(line):
             # Hand back to caller
             return result, i
         for handler in context.handlers:
-            lines, j = handler.convert(context, i, callback=callback)
+            lines, j = handler.convert(context, i)
             result += lines
             if j > i:
                 i = j
                 break
         else:
             # If loop is not broken, no handler matched
-            result.append(context.lines[i])
+            result.append(line)
             i += 1
     return result, i
 
