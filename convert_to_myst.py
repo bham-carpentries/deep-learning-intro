@@ -33,6 +33,7 @@ converted to MyST code blocks.
 
 Any top-level code block with the directive "output" are skipped entirely.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -50,6 +51,7 @@ class DivConversionError(Exception):
     Attributes:
         index (int): The index of the line where the error occurred.
     """
+
     def __init__(self, msg: str, index: int):
         """Initialize a DivConversionError with the given message and index.
 
@@ -63,6 +65,7 @@ class DivConversionError(Exception):
 
 class Dropdown(NamedTuple):
     """A dropdown element that can be used in an admonition."""
+
     is_open: bool = False
 
 
@@ -77,6 +80,7 @@ class Fence(ABC):
             use for the fence.
         indent (int): The number of spaces to indent the div fences.
     """
+
     name: str
     marker: str = ":"
     min_markers: int = 3
@@ -110,7 +114,7 @@ class Fence(ABC):
 
     def direct(self) -> str:
         """Return the fence directive."""
-        parts = [f"{{{" ".join([self.name] + self.options)}}}"]
+        parts = [f"{{{' '.join([self.name] + self.options)}}}"]
         if self.text:
             parts.append(self.text)
         return " ".join(parts)
@@ -128,6 +132,7 @@ class Fence(ABC):
 
 class AdmonitionFence(Fence):
     """An admonition fence."""
+
     name: str = "admonition"
 
     def __init__(
@@ -136,7 +141,7 @@ class AdmonitionFence(Fence):
         indent: int = 0,
         title: str | None = None,
         show_icon: bool = False,
-        dropdown: Dropdown | None = None
+        dropdown: Dropdown | None = None,
     ):
         """Initialize a Fence with the given lines and marker.
 
@@ -167,36 +172,43 @@ class AdmonitionFence(Fence):
 
 class ImportantFence(AdmonitionFence):
     """An important admonition fence."""
+
     name = "important"
 
 
 class NoteFence(AdmonitionFence):
     """A note admonition fence."""
+
     name = "note"
 
 
 class AttentionFence(AdmonitionFence):
     """An attention admonition fence."""
+
     name = "attention"
 
 
 class DangerFence(AdmonitionFence):
     """A danger admonition fence."""
+
     name = "danger"
 
 
 class TipFence(AdmonitionFence):
     """A tip admonition fence."""
+
     name = "tip"
 
 
 class HintFence(AdmonitionFence):
     """A hint admonition fence."""
+
     name = "hint"
 
 
 class TabItemFence(Fence):
     """A tab item fence."""
+
     name = "tab-item"
 
     def __init__(
@@ -204,7 +216,7 @@ class TabItemFence(Fence):
         level: int = 0,
         indent: int = 0,
         heading: str | None = None,
-        sync: str | None = None
+        sync: str | None = None,
     ):
         """Initialize a TabItemFence with the given lines and marker.
 
@@ -235,6 +247,7 @@ class TabItemFence(Fence):
 
 class TabFence(Fence):
     """A tab set fence."""
+
     name = "tab-set"
 
     def __init__(self, level: int = 0, indent: int = 0, grouped: bool = False):
@@ -252,7 +265,7 @@ class TabFence(Fence):
     @property
     def options(self) -> list[str]:
         """List of options for the tab set fence.
-        
+
         Currently, there are no options for tab sets.
         """
         return []
@@ -260,7 +273,7 @@ class TabFence(Fence):
     @property
     def text(self) -> str | None:
         """The text which follows the main fence directive.
-        
+
         Currently, there is no textfor tab sets.
         """
         return None
@@ -272,6 +285,7 @@ class CodeFence(Fence):
     The MyST directive is '{code} language' where language is the language of the code
     block (e.g. 'python').
     """
+
     name: str = "code"
     marker: str = "`"
 
@@ -299,6 +313,7 @@ class CodeFence(Fence):
 
 class CodeCellFence(CodeFence):
     """A fenced div element that contains an executable code cell."""
+
     name = "code-cell"
 
 
@@ -307,6 +322,7 @@ class FigureFence(Fence):
 
     The MyST directive is '{image} path' where path is the path to the image file.
     """
+
     name: str = "figure"
 
     def __init__(
@@ -316,7 +332,7 @@ class FigureFence(Fence):
         indent: int = 0,
         alt: str | None = None,
         width: str | None = None,
-        align: str | None = None
+        align: str | None = None,
     ):
         """Initialize a FigureFence with the given lines, marker, and path.
 
@@ -337,7 +353,7 @@ class FigureFence(Fence):
         options = []
         if self.alt is not None:
             alt = self.alt.replace('"', '\\"')  # Escape double quotes in alt text
-            options.append(f"alt=\"{alt}\"")
+            options.append(f'alt="{alt}"')
         if self.width is not None:
             options.append(f"width={self.width}")
         if self.align is not None:
@@ -352,6 +368,7 @@ class FigureFence(Fence):
 
 class ConversionContext(NamedTuple):
     """Div conversion context."""
+
     lines: list[str]
     indices: list[int]
     handlers: list[ElementHandler]
@@ -359,7 +376,9 @@ class ConversionContext(NamedTuple):
     parent: Fence | None = None
     callback: Callable[[str], bool] | None = None
 
-    def child(self, parent: Fence, callback: Callable[[str], bool] | None = None) -> ConversionContext:
+    def child(
+        self, parent: Fence, callback: Callable[[str], bool] | None = None
+    ) -> ConversionContext:
         """Return a new child ConversionContext for an element with the given parent."""
         return ConversionContext(
             lines=self.lines,
@@ -367,12 +386,13 @@ class ConversionContext(NamedTuple):
             handlers=self.handlers,
             depth=self.depth + 1,
             parent=parent,
-            callback=callback
+            callback=callback,
         )
 
 
 class ElementHandler(ABC):
     """Element handler."""
+
     @abstractmethod
     def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         """Convert the element starting at index i in the given context.
@@ -384,6 +404,7 @@ class ElementHandler(ABC):
 
 class MarkedElementInfo(NamedTuple):
     """Information about a marked element."""
+
     end_pattern: re.Pattern
     directive: str
     level: int
@@ -392,6 +413,7 @@ class MarkedElementInfo(NamedTuple):
 
 class MarkedElementHandler(ElementHandler):
     """Marked element handler."""
+
     _min_markers: int = 3
 
     def __init_subclass__(cls, marker: str, **kwargs):
@@ -399,7 +421,9 @@ class MarkedElementHandler(ElementHandler):
         if len(marker) != 1:
             raise ValueError("Marker must be a single character.")
         cls._marker = marker
-        cls._pattern = re.compile(rf"^(\s*{cls._marker}{{{cls._min_markers},}})\s*(.+)\s*$")
+        cls._pattern = re.compile(
+            rf"^(\s*{cls._marker}{{{cls._min_markers},}})\s*(.+)\s*$"
+        )
 
     def match(self, context: ConversionContext, i: int) -> MarkedElementInfo | None:
         """Match the marked element starting at index i in the given context."""
@@ -418,18 +442,25 @@ class MarkedElementHandler(ElementHandler):
 
 class FencedDivHandler(MarkedElementHandler, marker=":"):
     """Fenced div handler (includes instructor options)."""
+
     admonition_map: dict[str, tuple[type[AdmonitionFence], dict]] = {
         "questions": (ImportantFence, {"title": "💭 Questions"}),
         "objectives": (ImportantFence, {"title": "🎯 Objectives"}),
         "keypoints": (ImportantFence, {"title": "🔑 Key Points"}),
-        "instructor": (NoteFence, {"title": "✍️ Instructor Note", "dropdown": Dropdown()}),
+        "instructor": (
+            NoteFence,
+            {"title": "✍️ Instructor Note", "dropdown": Dropdown()},
+        ),
         "callout": (AttentionFence, {"title": "🔔 Callout"}),
         "caution": (DangerFence, {"title": "⚠️ Caution"}),
         "prereq": (NoteFence, {"title": "✅ Prerequisites"}),
         "checklist": (NoteFence, {"title": "📝 Checklist"}),
         "challenge": (TipFence, {"title": "⚡️ Challenge"}),
         "hint": (HintFence, {"title": "Give me a hint", "dropdown": Dropdown()}),
-        "solution": (HintFence, {"title": "Show me the solution", "dropdown": Dropdown()}),
+        "solution": (
+            HintFence,
+            {"title": "Show me the solution", "dropdown": Dropdown()},
+        ),
         "discussion": (TipFence, {"title": "💬 Discussion"}),
         "testimonial": (NoteFence, {"title": "❤️ Testimonial"}),
     }
@@ -475,7 +506,11 @@ class FencedDivHandler(MarkedElementHandler, marker=":"):
         # Tabbed elements
         if info.directive in {"tab", "group-tab"}:
             # Increment the level for tab set to ensure tab items are nested under the tab set
-            return TabFence(level=info.level, indent=info.indent, grouped=info.directive == "group-tab")
+            return TabFence(
+                level=info.level,
+                indent=info.indent,
+                grouped=info.directive == "group-tab",
+            )
 
         # Admonition elements
         admonition = self.admonition_map.get(info.directive)
@@ -487,6 +522,7 @@ class FencedDivHandler(MarkedElementHandler, marker=":"):
 
 class TabItemHandler(ElementHandler):
     """Tab item handler."""
+
     def convert(
         self,
         context: ConversionContext,
@@ -516,13 +552,15 @@ class TabItemHandler(ElementHandler):
             level=max(0, context.parent.level - 1),
             indent=context.parent.indent,
             heading=heading,
-            sync=sync
+            sync=sync,
         )
 
         def inner_callback(line: str) -> bool:
             return self.is_level_3_heading(line) or context.callback(line)
 
-        inner_lines, i = convert_from(context.child(fence, callback=inner_callback), i + 1)
+        inner_lines, i = convert_from(
+            context.child(fence, callback=inner_callback), i + 1
+        )
 
         # Callback exits when the next line is a level-3 heading so we need to append final line
         # inner_lines.append(context.lines[i])
@@ -542,7 +580,7 @@ class CodeBlockHandler(MarkedElementHandler, marker="`"):
     """Code block handler (includes language options)."""
 
     def __init__(self, language: str | None = None):
-            self.language = language
+        self.language = language
 
     def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         """Convert the code block starting at index i in the given context.
@@ -555,9 +593,13 @@ class CodeBlockHandler(MarkedElementHandler, marker="`"):
             return [], i
 
         if info.directive == self.language and context.depth == 0:
-            fence = CodeCellFence(level=info.level, indent=info.indent, language=info.directive)
+            fence = CodeCellFence(
+                level=info.level, indent=info.indent, language=info.directive
+            )
         else:
-            fence = CodeFence(level=info.level, indent=info.indent, language=info.directive)
+            fence = CodeFence(
+                level=info.level, indent=info.indent, language=info.directive
+            )
 
         inner = []
 
@@ -579,6 +621,7 @@ class CodeBlockHandler(MarkedElementHandler, marker="`"):
 
 class ImageHandler(ElementHandler):
     """Image handler."""
+
     def convert(self, context: ConversionContext, i: int) -> tuple[list[str], int]:
         parts, i = self._collect_image(context, i)
         if parts is None:
@@ -599,7 +642,9 @@ class ImageHandler(ElementHandler):
             align = self._get_image_option("align", options)
 
         # TODO: really it should be an ImageFence if caption is empty, otherwise a FigureFence
-        fence = FigureFence(path, level=level, alt=alt or caption, width=width, align=align)
+        fence = FigureFence(
+            path, level=level, alt=alt or caption, width=width, align=align
+        )
         if context.parent is not None and fence.level >= context.parent.level:
             # Ensure parent level is greater than child level
             context.parent.level = fence.level + 1
@@ -613,14 +658,17 @@ class ImageHandler(ElementHandler):
         if start_index == -1:
             return None, i
 
-        caption, i, j = collect_bracketed(context.lines, "[", "]", i, start_index + len(bang_bracket))
+        caption, i, j = collect_bracketed(
+            context.lines, "[", "]", i, start_index + len(bang_bracket)
+        )
 
         line = context.lines[i]
         if j >= len(line) or line[j] != "(":
             # NOTE: If the converter has not been preprocessed this could occur due to a reference link
             # We assume that the converter has been preprocessed and all reference links have been expanded
             raise DivConversionError(
-                f"Expected '(' after closing bracket of image caption in line '{line}'.", context.indices[i]
+                f"Expected '(' after closing bracket of image caption in line '{line}'.",
+                context.indices[i],
             )
 
         path, i, j = collect_bracketed(context.lines, "(", ")", i, j + 1)
@@ -652,8 +700,11 @@ class ImageHandler(ElementHandler):
 
 class Preprocessor(ABC):
     """Preprocessor"""
+
     @abstractmethod
-    def process(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+    def process(
+        self, lines: list[str], indices: list[int]
+    ) -> tuple[list[str], list[int]]:
         """Preprocess the lines and indices.
 
         Returns:
@@ -663,16 +714,19 @@ class Preprocessor(ABC):
 
 class ReferenceExpander(Preprocessor):
     """Expand reference definitions in the lines."""
+
     def_pattern = re.compile(
         r'^\[([^\]]+)\]:\s+(\S+)(?:\s+(?:"([^"]*)"|\'([^\']*)\'))?'
     )
-    ref_pattern = re.compile(r'\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()')
+    ref_pattern = re.compile(r"\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()")
 
     def __init__(self):
         self.refs: dict[str, tuple[str, str | None, str | None]] = {}
         self.skip: set[int] = set()
 
-    def process(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+    def process(
+        self, lines: list[str], indices: list[int]
+    ) -> tuple[list[str], list[int]]:
         """Expand reference definitions in the lines.
 
         Returns:
@@ -683,7 +737,6 @@ class ReferenceExpander(Preprocessor):
 
         # --- Step 2: Expand usages, drop definition lines ---
         return self.expand_references(lines, indices)
-
 
     def collect_definitions(self, lines: list[str]):
         """Collect reference definitions from the lines."""
@@ -712,7 +765,9 @@ class ReferenceExpander(Preprocessor):
         self.refs = refs
         self.skip = skip
 
-    def expand_references(self, lines: list[str], indices: list[int]) -> tuple[list[str], list[int]]:
+    def expand_references(
+        self, lines: list[str], indices: list[int]
+    ) -> tuple[list[str], list[int]]:
         """Expand reference usages in the lines, dropping definition lines."""
         new_lines = []
         new_indices = []
@@ -741,7 +796,7 @@ class ReferenceExpander(Preprocessor):
 def convert(
     lines: list[str],
     handlers: list[ElementHandler],
-    preprocessors: list[Preprocessor] | None = None
+    preprocessors: list[Preprocessor] | None = None,
 ) -> tuple[list[str], int]:
     """Convert the given lines using the given handlers and preprocessors."""
     preprocessors = preprocessors or []
@@ -781,7 +836,9 @@ def convert_from(
     return result, i
 
 
-def collect_bracketed(lines: list[str], open_char: str, close_char: str, i: int, j: int):
+def collect_bracketed(
+    lines: list[str], open_char: str, close_char: str, i: int, j: int
+):
     """Collect bracketed text from lines starting at index i and character index j."""
     new_lines: list[str] = []
     depth = 1
@@ -807,6 +864,7 @@ def collect_bracketed(lines: list[str], open_char: str, close_char: str, i: int,
         j = 0
     return None
 
+
 def main():
     """Main function to parse command-line arguments and convert a Markdown file to MyST syntax."""
     parser = argparse.ArgumentParser(
@@ -818,23 +876,27 @@ def main():
         help="Path to the input Markdown file.",
     )
     parser.add_argument(
-        "--output", "-o",
+        "--output",
+        "-o",
         type=str,
         help="Path to the output MyST file.",
     )
     parser.add_argument(
-        "--instructor", "-I",
+        "--instructor",
+        "-I",
         action="store_true",
         help="Include instructor notes in the output.",
     )
     parser.add_argument(
-        "--format", "-f",
+        "--format",
+        "-f",
         type=str,
         choices=["md", "ipynb"],
         # default="md",
     )
     parser.add_argument(
-        "--language", "-L",
+        "--language",
+        "-L",
         type=str,
         default="python",
         help="Language of top-level code blocks to convert to executable code-cells.",
@@ -842,13 +904,15 @@ def main():
     args = parser.parse_args()
 
     # Attempt to get format from output file extension
-    if args.format is None and args.output is not None:    
+    if args.format is None and args.output is not None:
         if args.output.endswith(".md"):
             args.format = "md"
         elif args.output.endswith(".ipynb"):
             args.format = "ipynb"
         else:
-            print("Error: Could not determine output format from file extension. Please specify --format.")
+            print(
+                "Error: Could not determine output format from file extension. Please specify --format."
+            )
             sys.exit(1)
     elif args.output is None:
         # Default to md if no output file is specified
