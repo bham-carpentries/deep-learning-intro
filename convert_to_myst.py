@@ -33,6 +33,8 @@ converted to MyST code blocks.
 
 Any top-level code block with the directive "output" are skipped entirely.
 """
+from __future__ import annotations
+
 import argparse
 import re
 import sys
