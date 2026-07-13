@@ -355,9 +355,9 @@ class ConversionContext(NamedTuple):
     handlers: list[ElementHandler]
     depth: int = 0
     parent: Fence | None = None
-    callback: Callable[[str], int] | None = None
+    callback: Callable[[str], bool] | None = None
 
-    def child(self, parent: Fence, callback: Callable[[str], int] | None = None) -> ConversionContext:
+    def child(self, parent: Fence, callback: Callable[[str], bool] | None = None) -> ConversionContext:
         """Return a new child ConversionContext for an element with the given parent."""
         return ConversionContext(
             lines=self.lines,
