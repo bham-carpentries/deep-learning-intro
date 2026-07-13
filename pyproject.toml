@@ -1,0 +1,7 @@
+[project]
+name = "deep-learning-intro"
+version = "0.1.0"
+description = "Introduction to deep learning lesson materials"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
